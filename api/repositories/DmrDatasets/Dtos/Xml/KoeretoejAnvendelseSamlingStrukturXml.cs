@@ -1,6 +1,6 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps &lt;ns:KoeretoejAnvendelseSamlingStruktur&gt; — present only when a vehicle has more than
 /// one usage; a repeated &lt;ns:KoeretoejAnvendelseSamling&gt; per usage. When absent, the vehicle's single

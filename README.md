@@ -1,61 +1,67 @@
 # DMR
 
 An ASP.NET Core Web API that ingests vehicle data from the Danish Motor Register (**Motorstyrelsen's DMR** —
-"Digital Motorregister"), keeps a local queryable copy of it, and exposes it over an authenticated HTTP API.
+"Digitalt Motorregister"), keeps a local queryable copy of it, and exposes it over an API-key protected HTTP API.
 
-A background worker periodically connects to Motorstyrelsen's FTP export (see `.docs/`), downloads the newest
-`ESStatistikListeModtag` export, converts it into a local SQLite dataset, and keeps that dataset up to date —
-so lookups are served from disk instead of hitting the register on every request.
+A background worker connects to Motorstyrelsen's FTP export, downloads the newest `ESStatistikListeModtag`
+export, converts it into a local SQLite dataset and keeps that dataset up to date — so lookups are served from
+disk instead of hitting the register on every request.
 
 ## Features
 
-- **Vehicle lookup** by Danish registration number (`GET /Dmr/GetVehicleAsync/{registreringNummer}`).
-- **Automatic ingest**, four times a day (00:00 / 06:00 / 12:00 / 18:00 local time): list the FTP export →
-  skip if unchanged → download → unpack → convert to SQLite → register as the active dataset → prune old
-  datasets. See [api/bgServices/DmrWorker.cs](api/bgServices/DmrWorker.cs).
-- **API-key authentication** on every endpoint by default, with a separate Admin-only master key for managing
-  keys (`/Key/*`: create, list, revoke, roll over).
+- **Vehicle lookup** by Danish registration number: `GET /Dmr/GetVehicle/{registreringNummer}`.
+- **Automatic ingest** four times a day (00:00 / 06:00 / 12:00 / 18:00 local time): list the FTP export →
+  skip if unchanged → download → unpack → convert to SQLite → register the dataset → prune old datasets.
+- **API-key authentication** (`x-api-key` header) on every endpoint, with a master key for managing keys and
+  reading logs.
+- **Health check** at `GET /Health/Check` (anonymous) including DMR data freshness.
+- **Log search** at `GET /Logs/Search` over the app's own Serilog database.
 - **Swagger UI** at `/swagger` (a bare `GET /` redirects there).
 
 ## Tech stack
 
-- [.NET 10](https://dotnet.microsoft.com/) / ASP.NET Core Web API
-- Entity Framework Core + SQLite for persistence (`app_dbs/`) — identity/API keys and the ingested DMR dataset
+- [.NET 10](https://dotnet.microsoft.com/) / ASP.NET Core (controllers)
+- Entity Framework Core + SQLite (`app_dbs/`)
+- Serilog (console + SQLite `log.db`), ProblemDetails for every error response
 - [FluentFTP](https://github.com/robinrodricks/FluentFTP) for the FTP integration
-- ASP.NET Core Identity (`AddIdentityCore`) backing API-key/Admin-role authentication
+- `Microsoft.AspNetCore.OpenApi` + Swagger UI
 
 ## Project layout
 
 ```
-DMR.slnx              solution file (references api/api.csproj)
-docker-compose.yml    Docker deployment (builds the api/ project)
-api/                  the ASP.NET Core Web API project (api.csproj, root namespace DMR)
-  controllers/        [ApiController] endpoints (DmrController, KeyController)
-  services/           one folder per integration/business service (ftp, dmr, identity) — see services/<name>/docs
-  data/               shared EF Core DbContext, migrations, seeds, models — see data/docs/README.md
-  bgServices/         hosted background services (DmrWorker — the scheduled ingest)
-  app_dbs/            SQLite database files (gitignored data, created at runtime)
-  app_files/          FTP downloads/raws/scratch directories (gitignored data, created at runtime)
+DMR.slnx              solution file
+docker-compose.yml    Docker deployment
+api/                  the Web API project (api.csproj, root namespace api)
+  controllers/        endpoints (Dmr, Health, Keys, Logs)
+  dtos/               request/response DTOs + mappers, one folder per controller
+  managers/           logic spanning several repositories/services (DmrIngest, Health)
+  repositories/       the app's own data (ApiKeys, DmrDatasets, DmrWorkerRuns, Logs)
+  services/           external systems (Ftp)
+  infrastructure/     authentication, error handling, logging, OpenAPI
+  bgWorkers/          background jobs (DmrWorker, LogCleanupWorker)
+  data/               EF Core: ApiDbContext, models, configurations, migrations, seeds
+  app_dbs/            SQLite databases (gitignored, created at runtime)
+  app_files/          temporary download/unpack folders (gitignored, created at runtime)
 ```
+
+Each repository, manager and service has a `Documents/<name>.md` describing what it does.
 
 ## Getting started (local development)
 
 ### Prerequisites
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
-- FTP credentials for the Motorstyrelsen export (see `.docs/`)
+- FTP credentials for the Motorstyrelsen export
 
 ### Configure
 
-`api/appsettings.json` ships with empty placeholders for `Identity` and `Ftp`. For local development, create
-`api/appsettings.Development.json` (already gitignored, so it never gets committed) with the same shape and fill
-in real values:
+`api/appsettings.json` lists every setting with empty defaults. Create `api/appsettings.Development.json`
+(gitignored) with the real values:
 
 ```json
 {
-  "Identity": {
-    "MasterKey": "<a long random secret>",
-    "HeaderName": "X-Api-Key"
+  "ApiKeys": {
+    "MasterKey": "<a long random secret>"
   },
   "Ftp": {
     "Host": "<ftp host>",
@@ -75,67 +81,58 @@ dotnet build
 dotnet run --project api
 ```
 
-The API listens on `http://localhost:5135` (see `api/properties/launchSettings.json`) with Swagger UI at
-`http://localhost:5135/swagger`. On startup it applies pending EF Core migrations and seeds the fixed
-Admin/ApiKeyHolder roles into `api/app_dbs/identity.db`.
+The API listens on `http://localhost:5135` with Swagger UI at `/swagger`. On startup it applies pending EF Core
+migrations to `api/app_dbs/app.db`.
 
-Try the sample request in [api/api.http](api/api.http) directly from VS Code / Rider / Visual Studio.
+> The first start against an empty database immediately begins downloading the full export (several GB, hours).
+> To only try the endpoints, point FTP at nothing: `Ftp__Host=127.0.0.1 Ftp__Port=1 dotnet run --project api`.
+
+Example requests for every endpoint are in [api/api.http](api/api.http).
 
 ## Deploying with Docker
 
-### Prerequisites
-
-- Docker + Docker Compose
-
-### Steps
-
-1. Copy the environment template and fill in your real secrets:
+1. Copy the environment template and fill in the secrets:
 
    ```bash
    cp .env.example .env
    ```
 
-   Fill in `Identity__MasterKey` (generate one with e.g. `openssl rand -base64 32`) and the `Ftp__*` values for
-   your Motorstyrelsen FTP access.
-
-2. Build and start the container:
+2. Build and start:
 
    ```bash
    docker compose up -d --build
    ```
 
-3. The API is now available at `http://<server>:8080` (or whatever `PORT` you set in `.env`) — Swagger UI at
-   `/swagger`.
+3. The API is available at `http://<server>:5000`, Swagger UI at `/swagger`.
 
-4. `api/app_dbs/` and `api/app_files/` are bind-mounted into the container, so the SQLite databases and ingested data
-   survive container rebuilds/upgrades. Neither needs to exist beforehand — on a fresh checkout the container
-   creates the full folder structure itself on startup (see `api/entrypoint.sh`).
-
-> The container only serves plain HTTP. Put a reverse proxy (Caddy, Nginx, Traefik, …) in front of it on your
-> server to terminate TLS/HTTPS for a public deployment.
-
-To update after pulling new code: `docker compose up -d --build` again — the persisted volumes are untouched.
+The databases and temporary files live in the named volumes `api_app_dbs` and `api_app_files`, so they survive
+container rebuilds. The container runs in Danish time (`TZ=Europe/Copenhagen`) and serves plain HTTP — put a
+reverse proxy in front of it to terminate TLS.
 
 ## Authentication
 
-Every endpoint requires a valid API key by default, sent in the header configured by `Identity:HeaderName`
-(`X-Api-Key` by default):
+Every endpoint except `/Health/Check` requires a key in the `x-api-key` header:
 
-- **Regular API keys** are created via `POST /Key/Create`, which itself requires the **master key** — the raw
-  key is returned exactly once in that response and never shown again (only its hash is persisted).
-- **Master key** (`Identity:MasterKey` / `Identity__MasterKey`) authenticates as the `Admin` role, the only
-  role allowed to call `/Key/*` endpoints. No regular API key, however privileged, can create, list, revoke,
-  or roll over keys.
+- **Master key** (`ApiKeys:MasterKey` / `ApiKeys__MasterKey`) — the only key that can call `/Keys/*` and
+  `/Logs/*`.
+- **Standard keys** are created with `POST /Keys/Create`. The raw key (`ak_` + 64 hex characters) is returned
+  once, in that response; only its SHA-256 hash is stored.
 
 ## API overview
 
 | Method | Route | Auth | Description |
 |---|---|---|---|
-| GET | `/Dmr/GetVehicleAsync/{registreringNummer}` | API key | Look up a vehicle by registration number in the newest ingested dataset |
-| POST | `/Key/Create` | Master key (Admin) | Issue a new API key |
-| GET | `/Key/List` | Master key (Admin) | List issued API keys (`?includeRevoked=true` to include revoked ones) |
-| DELETE | `/Key/Revoke/{id}` | Master key (Admin) | Revoke a key permanently |
-| POST | `/Key/Rollover/{id}` | Master key (Admin) | Generate a new secret for an existing key (id/name/history unchanged) |
+| GET | `/Health/Check` | none | Health + DMR data freshness (503 when unhealthy) |
+| GET | `/Dmr/GetVehicle/{registreringNummer}` | any key | Look up a vehicle in the newest dataset |
+| GET | `/Keys/GetAll` | master | List keys |
+| GET | `/Keys/GetById/{id}` | master | Get one key |
+| POST | `/Keys/Create` | master | Issue a new key |
+| PUT | `/Keys/Update/{id}` | master | Rename, block (`isActive: false`) or change expiry |
+| POST | `/Keys/Rollover/{id}` | master | New secret for an existing key |
+| DELETE | `/Keys/Delete/{id}` | master | Delete a key |
+| GET | `/Logs/Search` | master | Search the app's logs |
+
+Errors are always RFC 9110 ProblemDetails (`application/problem+json`).
 
 ## License
 

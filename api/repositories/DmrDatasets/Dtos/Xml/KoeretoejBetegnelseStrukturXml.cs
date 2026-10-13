@@ -1,6 +1,6 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps &lt;ns:KoeretoejBetegnelseStruktur&gt; — brand, model, variant and type, nested inside
 /// <see cref="KoeretoejOplysningGrundStrukturXml"/>.</summary>

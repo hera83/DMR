@@ -1,13 +1,13 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>
 /// Maps one &lt;ns:Statistik&gt; element — a single vehicle record — from Motorstyrelsen's
-/// "ESStatistikListeModtag" DMR export. This is the unit <c>DmrService</c> deserializes and imports one at
+/// "ESStatistikListeModtag" DMR export. This is the unit <c>DmrDatasetRepository</c> deserializes and imports one at
 /// a time while streaming through the multi-GB source file; it is never the root of the whole document
-/// (that's &lt;ns:ESStatistikListeModtag_I&gt;/&lt;ns:StatistikSamling&gt;, which DmrService navigates with
-/// a plain <see cref="System.Xml.XmlReader"/> rather than deserializing as a whole). See services/dmr/docs.
+/// (that's &lt;ns:ESStatistikListeModtag_I&gt;/&lt;ns:StatistikSamling&gt;, which DmrDatasetRepository navigates with
+/// a plain <see cref="System.Xml.XmlReader"/> rather than deserializing as a whole). See Documents/DmrDatasets.md.
 /// </summary>
 [XmlRoot("Statistik", Namespace = DmrXmlNamespace.Value)]
 public sealed class StatistikXml

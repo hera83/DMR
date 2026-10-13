@@ -1,24 +1,39 @@
-# Compiled build output
-bin/
-obj/
+# All folders starting with a dot (.vs, .vscode, .idea, .claude, .docs, .config …). No exceptions.
+.*/
+
+# AI instructions — deliberately local
+CLAUDE.md
+
+# Build output
+[Bb]in/
+[Oo]bj/
+[Oo]ut/
 *.dll
 *.exe
 *.pdb
 
-# Any folder starting with a dot (.vscode, .docs, .vs, .idea, etc.)
-.*/
-
-# Local development settings
+# Secrets
 appsettings.Development.json
-
-# Docker Compose secrets — copy .env.example to .env and fill it in locally
 .env
+.env.*
+!.env.example
 
-# Runtime data — SQLite databases and FTP downloads/raws/scratch files.
-# Created automatically (locally by the app, in Docker by entrypoint.sh) if missing.
-api/app_dbs/**
-api/app_files/downloads/**
-api/app_files/temp/**
+# Databases — only .gitkeep is committed
+**/app_dbs/**
+!**/app_dbs/.gitkeep
+*.db
+*.db-shm
+*.db-wal
 
+# App files — keep the folder structure, ignore the files
+**/app_files/**
+!**/app_files/**/
+!**/app_files/**/.gitkeep
 
-CLAUDE.md
+# Local noise
+*.user
+*.suo
+*.log
+*.nupkg
+.DS_Store
+Thumbs.db

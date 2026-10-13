@@ -1,17 +1,18 @@
 services:
-  dmr-api:
+  api:
     build:
-      context: ./api
-      dockerfile: Dockerfile
-    image: dmr-api:latest
-    restart: unless-stopped
-    env_file:
-      - .env
+      context: .
+      dockerfile: api/Dockerfile
     ports:
-      - "${PORT:-8080}:8080"
+      - "5000:5000"
+    env_file: .env
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
     volumes:
-      # Persist the SQLite databases (identity.db + the ingested DMR dataset
-      # files) across container recreations/upgrades.
-      - ./api/app_dbs:/app/app_dbs
-      # Persist the FTP raw export, downloads, and scratch directories.
-      - ./api/app_files:/app/app_files
+      - api_app_dbs:/app/app_dbs
+      - api_app_files:/app/app_files
+    restart: unless-stopped
+
+volumes:
+  api_app_dbs:
+  api_app_files:

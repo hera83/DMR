@@ -1,6 +1,6 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps &lt;ns:TilladelseSamling&gt;, nested inside <see cref="StatistikXml"/>.</summary>
 [XmlType(Namespace = DmrXmlNamespace.Value)]

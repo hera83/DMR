@@ -1,6 +1,6 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps &lt;ns:KarrosseriTypeStruktur&gt; — the vehicle's body type (e.g. "Stationcar"), nested
 /// inside <see cref="KoeretoejOplysningGrundStrukturXml"/>. Unlike <see cref="KoeretoejSupplerendeKarrosseriTypeStrukturXml"/>

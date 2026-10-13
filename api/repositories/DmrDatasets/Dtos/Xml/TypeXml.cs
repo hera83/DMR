@@ -1,6 +1,6 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps &lt;ns:Type&gt; — the vehicle (type-approval) type code/name, nested inside
 /// <see cref="KoeretoejBetegnelseStrukturXml"/>.</summary>

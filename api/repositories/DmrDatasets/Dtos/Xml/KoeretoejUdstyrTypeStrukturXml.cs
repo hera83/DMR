@@ -1,6 +1,6 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps &lt;ns:KoeretoejUdstyrTypeStruktur&gt; — one equipment type's code, name and visibility
 /// flags, nested inside <see cref="KoeretoejUdstyrStrukturXml"/>.</summary>

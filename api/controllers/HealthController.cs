@@ -1,30 +1,27 @@
-using DMR.Services.Health.Dtos;
-using DMR.Services.Health.Interfaces;
+using api.Dtos.Health;
+using api.Managers.Health.Dtos;
+using api.Managers.Health.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
-namespace DMR.Controllers;
+namespace api.Controllers;
 
 /// <summary>
-/// Keepalive/health endpoint — see services/health/docs. Anonymous by design: this is meant to be pollable
-/// by external uptime monitors and load balancers, which typically can't attach an API key, so it opts out
-/// of the app-wide fallback policy that otherwise requires one on every endpoint (see
-/// <see cref="Program"/>/<c>ApiKeyAuthenticationHandler</c>).
+/// Keepalive + DMR data freshness. Anonymous on purpose: uptime monitors and load balancers usually can't
+/// send an API key.
 /// </summary>
 [ApiController]
 [Route("[controller]/[action]")]
 [AllowAnonymous]
-public class HealthController(IHealthService healthService) : ControllerBase
+public class HealthController(IHealthManager healthManager) : ControllerBase
 {
-    /// <summary>Runs the health check and returns it. HTTP 503 when <see cref="HealthCheckResponseDto.Status"/>
-    /// is <see cref="HealthStatus.Unhealthy"/> (so uptime monitors/load balancers can alert on it the normal
-    /// way), 200 otherwise — a <see cref="HealthStatus.Warning"/> result ("Afventer ny data fra
-    /// Motorregisteret.") is still a 200, since the API itself is working fine.</summary>
+    /// <summary>503 when Unhealthy so monitors can alert on it; 200 otherwise (Warning included).</summary>
     [HttpGet]
-    public async Task<ActionResult<HealthCheckResponseDto>> Check(CancellationToken cancellationToken)
+    public async Task<ActionResult<CheckHealthResponseDto>> Check(CancellationToken cancellationToken)
     {
-        var response = await healthService.CheckAsync(cancellationToken);
-        return response.Status == HealthStatus.Unhealthy
+        var health = await healthManager.CheckAsync(cancellationToken);
+        var response = health.ToCheckHealthResponseDto();
+        return health.Status == HealthStatus.Unhealthy
             ? StatusCode(StatusCodes.Status503ServiceUnavailable, response)
             : Ok(response);
     }

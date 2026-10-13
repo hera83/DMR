@@ -1,10 +1,10 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps &lt;ns:DrivmiddelStruktur&gt; — one fuel/power source of a vehicle (up to 2 observed, e.g.
 /// petrol + electric for a hybrid), nested inside <see cref="KoeretoejDrivmiddelSamlingItemXml"/>. Written
-/// to the <c>KoeretoejDrivmiddel</c> child table — see services/dmr/docs.</summary>
+/// to the <c>KoeretoejDrivmiddel</c> child table — see Documents/DmrDatasets.md.</summary>
 [XmlType(Namespace = DmrXmlNamespace.Value)]
 public sealed class DrivmiddelStrukturXml
 {

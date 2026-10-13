@@ -1,6 +1,6 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps &lt;ns:KoeretoejElforbrugStruktur&gt; — electric power consumption for one fuel/power
 /// source (present for electric/hybrid drivetrains), nested inside <see cref="DrivmiddelStrukturXml"/>.</summary>

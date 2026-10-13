@@ -1,27 +1,25 @@
-using DMR.Services.Dmr.Dtos;
-using DMR.Services.Dmr.Interfaces;
+using api.Dtos.Dmr;
+using api.Repositories.DmrDatasets.Interfaces;
 using Microsoft.AspNetCore.Mvc;
 
-namespace DMR.Controllers;
+namespace api.Controllers;
 
-/// <summary>
-/// Looks up individual vehicles in the newest DMR dataset (see <c>bgServices/DmrWorker.cs</c> for how that
-/// dataset is downloaded, converted, and kept up to date). Read-only — this controller has no way to
-/// trigger an ingest itself.
-/// </summary>
+/// <summary>Vehicle lookups in the newest DMR dataset. Read-only; the dataset is kept up to date by DmrWorker.</summary>
 [ApiController]
 [Route("[controller]/[action]")]
-public class DmrController(IDmrService dmrService) : ControllerBase
+public class DmrController(IDmrDatasetRepository dmrDatasetRepository) : ControllerBase
 {
-    /// <summary>Looks up a single vehicle by its Danish registration number (e.g. "AB12345") in the newest
-    /// DMR dataset. Case-insensitive. Returns 404 if no dataset has been ingested yet, or no vehicle with
-    /// that registration number exists in the current one.</summary>
+    /// <summary>Looks up a vehicle by Danish registration number (e.g. "AB12345"), case-insensitively. 404 if
+    /// no dataset has been imported yet or the number is not in the current one.</summary>
     [HttpGet("{registreringNummer}")]
-    public async Task<ActionResult<DmrLookupVehicleResponseDto>> GetVehicleAsync(string registreringNummer, CancellationToken cancellationToken)
+    public async Task<ActionResult<GetVehicleDmrResponseDto>> GetVehicle(string registreringNummer, CancellationToken cancellationToken)
     {
-        var response = await dmrService.LookupVehicleAsync(
-            new DmrLookupVehicleRequestDto { RegistreringNummer = registreringNummer }, cancellationToken);
+        var lookup = await dmrDatasetRepository.GetVehicleByRegistreringNummerAsync(registreringNummer, cancellationToken);
+        if (lookup is null)
+        {
+            return NotFound();
+        }
 
-        return response.Success ? Ok(response) : NotFound(response);
+        return Ok(lookup.ToGetVehicleDmrResponseDto());
     }
 }

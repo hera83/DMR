@@ -1,6 +1,6 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps one &lt;ns:KoeretoejAnvendelseSamling&gt; entry — a single item in a vehicle's list of
 /// usages, wrapping a nested &lt;ns:KoeretoejAnvendelseStruktur&gt;. See

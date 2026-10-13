@@ -1,6 +1,6 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps &lt;ns:KoeretoejBraendstofStruktur&gt; — fuel consumption and CO2 figures for one fuel/power
 /// source, nested inside <see cref="DrivmiddelStrukturXml"/>.</summary>

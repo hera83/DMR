@@ -1,6 +1,6 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps &lt;ns:Variant&gt; — the vehicle variant code/name, nested inside
 /// <see cref="KoeretoejBetegnelseStrukturXml"/>.</summary>

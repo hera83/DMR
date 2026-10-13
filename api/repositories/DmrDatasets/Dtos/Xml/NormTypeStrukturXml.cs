@@ -1,6 +1,6 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps &lt;ns:NormTypeStruktur&gt; — the vehicle's emission norm code/name (e.g. "Euro V"), nested
 /// inside <see cref="KoeretoejNormStrukturXml"/>.</summary>

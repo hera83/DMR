@@ -1,6 +1,6 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps one &lt;ns:KoeretoejDrivmiddelSamling&gt; entry, wrapping a nested &lt;ns:DrivmiddelStruktur&gt;.</summary>
 [XmlType(Namespace = DmrXmlNamespace.Value)]

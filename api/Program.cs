@@ -1,130 +1,94 @@
-using DMR.BgServices;
-using DMR.Data;
-using DMR.Data.Models;
-using DMR.Services.Ftp.Dtos;
-using DMR.Services.Ftp.Interfaces;
-using DMR.Services.Dmr.Interfaces;
-using DMR.Services.Health.Interfaces;
-using DMR.Services.Identity.Authentication;
-using DMR.Services.Identity.Dtos;
-using DMR.Services.Identity.Interfaces;
-using DMR.Services.Logs.Interfaces;
-using Microsoft.AspNetCore.Authentication;
+using api.BgWorkers;
+using api.Data;
+using api.Data.Seeds;
+using api.Infrastructure.Authentication;
+using api.Infrastructure.ErrorHandling;
+using api.Infrastructure.Logging;
+using api.Infrastructure.OpenApi;
+using api.Managers.DmrIngest;
+using api.Managers.DmrIngest.Interfaces;
+using api.Managers.Health;
+using api.Managers.Health.Interfaces;
+using api.Repositories.ApiKeys;
+using api.Repositories.ApiKeys.Interfaces;
+using api.Repositories.DmrDatasets;
+using api.Repositories.DmrDatasets.Interfaces;
+using api.Repositories.DmrWorkerRuns;
+using api.Repositories.DmrWorkerRuns.Interfaces;
+using api.Repositories.Logs;
+using api.Repositories.Logs.Interfaces;
+using api.Services.Ftp;
+using api.Services.Ftp.Interfaces;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Serilog;
+using Serilog.Events;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Structured logging — see services/logs/docs. MinimumLevel (and its per-category overrides) is read from
-// the "Serilog" section in appsettings.json/appsettings.Development.json, so each environment can run at a
-// different floor (e.g. Debug locally, Information in production) without a code change. The sinks
-// themselves (Console + SQLite) are wired up here in code rather than via that same config section because
-// the SQLite sink's file path/table name/rollover behaviour must always be fixed — see the comment above
-// the WriteTo.SQLite call, and the project's "fixed values aren't config fields" convention.
-var logDatabasePath = Path.Combine(builder.Environment.ContentRootPath, "app_dbs", "serilog.db");
-Directory.CreateDirectory(Path.GetDirectoryName(logDatabasePath)!);
+var apiName = builder.Configuration["Api:Name"] ?? "api";
 
-builder.Host.UseSerilog((context, services, loggerConfiguration) =>
+var environmentName = builder.Environment.EnvironmentName;
+var environmentBadgeColor = environmentName switch
 {
-    loggerConfiguration
-        .ReadFrom.Configuration(context.Configuration)
-        .ReadFrom.Services(services)
-        .Enrich.FromLogContext()
-        .WriteTo.Console()
-        // Fixed path/table/shape — never configurable per request or per environment, so exactly ONE
-        // database file ever exists (app_dbs/serilog.db, alongside the app's other databases). Must stay
-        // in sync with LogsService.GetDatabasePath(), which reads this same file directly to serve
-        // LogController's search endpoint.
-        //   - rollOver: false + a generous maxDatabaseSize (1 GB): the sink never creates a
-        //     "<name>-yyyyMMdd_HHmmss-<guid>.db" sibling file — there is only ever one serilog.db.
-        //   - retentionPeriod: keeps that single file from growing forever instead (old rows are pruned on
-        //     a timer), which is what actually keeps "no rollover" safe long-term.
-        //   - batchSize: 1 — flush every event immediately rather than buffering, so a log line is visible
-        //     to LogController's search immediately after it's written, not after a batch fills up.
-        .WriteTo.SQLite(
-            sqliteDbPath: logDatabasePath,
-            tableName: "Logs",
-            storeTimestampInUtc: true,
-            batchSize: 1,
-            maxDatabaseSize: 1024,
-            rollOver: false,
-            retentionPeriod: TimeSpan.FromDays(90));
-});
+    "Production" => "brightgreen",
+    "Development" => "orange",
+    _ => "yellow"
+};
+var environmentBadgeMarkdown =
+    $"![{environmentName}](https://img.shields.io/badge/env-{Uri.EscapeDataString(environmentName)}-{environmentBadgeColor})";
 
-// Add services to the container.
+// Serilog + log.db
+var logDatabaseSettings = new LogDatabaseSettings
+{
+    DatabasePath = Path.Combine(builder.Environment.ContentRootPath, "app_dbs", "log.db")
+};
+Directory.CreateDirectory(Path.GetDirectoryName(logDatabaseSettings.DatabasePath)!);
+builder.Services.AddSingleton(logDatabaseSettings);
+
+builder.Host.UseSerilog((_, services, loggerConfiguration) => loggerConfiguration
+    .MinimumLevel.Information()
+    .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
+    // Deliberate deviation (see .claude/CLAUDE.md): EF Core logs every SQL command at Information, and
+    // every authenticated request queries ApiKeys.
+    .MinimumLevel.Override("Microsoft.EntityFrameworkCore", LogEventLevel.Warning)
+    .ReadFrom.Services(services)
+    .Enrich.FromLogContext()
+    .WriteTo.Console()
+    // rollOver: false — never backup files; LogCleanupWorker keeps the file under MaxSizeBytes instead.
+    // maxDatabaseSize (MB) is set above that limit so the sink never starts discarding events first.
+    // batchSize: 1 — a log line is searchable via /Logs/Search right after it is written.
+    .WriteTo.SQLite(
+        sqliteDbPath: logDatabaseSettings.DatabasePath,
+        tableName: logDatabaseSettings.TableName,
+        storeTimestampInUtc: true,
+        batchSize: 1,
+        maxDatabaseSize: (uint)(logDatabaseSettings.MaxSizeBytes * 2 / (1024 * 1024)),
+        rollOver: false));
 
 builder.Services.AddControllers();
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen(options =>
-{
-    // Environment badge shown under the title on the Swagger UI landing page, so it's obvious at a glance
-    // whether you're looking at Development or Production (or anything else ASPNETCORE_ENVIRONMENT is set
-    // to). Rendered from Markdown in the doc's Description via a shields.io badge image — green for
-    // Production, orange for Development, yellow for anything else (e.g. Staging).
-    var environmentName = builder.Environment.EnvironmentName;
-    var badgeColor = environmentName switch
-    {
-        "Production" => "brightgreen",
-        "Development" => "orange",
-        _ => "yellow"
-    };
-    options.SwaggerDoc("v1", new Microsoft.OpenApi.OpenApiInfo
-    {
-        Title = "DMR API",
-        Version = "v1",
-        Description = $"![{environmentName}](https://img.shields.io/badge/env-{Uri.EscapeDataString(environmentName)}-{badgeColor})"
-    });
+builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
-    // Lets Swagger UI send the "X-Api-Key" header on requests, and documents it on every endpoint.
-    options.AddSecurityDefinition(ApiKeyAuthenticationOptions.SchemeName, new Microsoft.OpenApi.OpenApiSecurityScheme
+builder.Services.AddOpenApi(options =>
+{
+    options.AddDocumentTransformer<ApiKeySecuritySchemeTransformer>();
+    options.AddDocumentTransformer((document, _, _) =>
     {
-        Name = "X-Api-Key",
-        Type = Microsoft.OpenApi.SecuritySchemeType.ApiKey,
-        In = Microsoft.OpenApi.ParameterLocation.Header,
-        Description = "API key (or the master key, for /Key endpoints). Sent in the X-Api-Key header."
-    });
-    // The reference must be bound to `document` (the OpenApiDocument being built) — constructing it with
-    // just the scheme name, with no document, leaves it unresolved and Swashbuckle silently serializes the
-    // requirement as an empty object ("security": [{}]), which makes Swagger UI never attach the
-    // X-Api-Key header to "Try it out" requests even after clicking Authorize. See Microsoft.OpenApi 2.0's
-    // breaking change removing Reference from OpenApiSecurityScheme (dotnet/aspnetcore#61123).
-    options.AddSecurityRequirement(document => new Microsoft.OpenApi.OpenApiSecurityRequirement
-    {
-        [new Microsoft.OpenApi.OpenApiSecuritySchemeReference(ApiKeyAuthenticationOptions.SchemeName, document)] = []
+        document.Info.Title = apiName;
+        document.Info.Description = environmentBadgeMarkdown;
+        document.Servers?.Clear();
+        return Task.CompletedTask;
     });
 });
 
-builder.Services.Configure<FtpConnectionOptions>(builder.Configuration.GetSection("Ftp"));
-builder.Services.AddScoped<IFtpService, DMR.Services.Ftp.FtpService>();
-builder.Services.AddScoped<IDmrService, DMR.Services.Dmr.DmrService>();
-builder.Services.AddScoped<ILogsService, DMR.Services.Logs.LogsService>();
-// No options to bind — see services/health/docs; the freshness thresholds are fixed constants, same as
-// DmrWorker's own window/retention constants, not per-environment configuration.
-builder.Services.AddScoped<IHealthService, DMR.Services.Health.HealthService>();
+builder.Services.AddHttpClient();
 
-// Daily DMR ingest — runs once a day at 03:00 local time; see bgServices/DmrWorker.cs. Its
-// AppIdentityDbContext/IFtpService/IDmrService dependencies are scoped, so the worker (a singleton) opens
-// its own DI scope per run rather than taking them as constructor parameters directly.
-builder.Services.AddHostedService<DmrWorker>();
-
-// Identity + API-key authentication — see services/identity/docs. Backed by SQLite at a fixed path
-// (app_dbs/identity.db), never configurable per the project's "fixed values aren't request fields"
-// convention. Directory.CreateDirectory here mirrors DmrService.GetDatabasePath/ImportToSqlite, which
-// makes the same guarantee for app_dbs before opening a connection.
-var identityDbPath = Path.Combine(builder.Environment.ContentRootPath, "app_dbs", "identity.db");
-Directory.CreateDirectory(Path.GetDirectoryName(identityDbPath)!);
-
-builder.Services.Configure<ApiKeyAuthOptions>(builder.Configuration.GetSection("Identity"));
-builder.Services.AddDbContext<AppIdentityDbContext>(options => options.UseSqlite($"Data Source={identityDbPath}"));
-
-builder.Services
-    .AddIdentityCore<ApplicationUser>()
-    .AddRoles<IdentityRole>()
-    .AddEntityFrameworkStores<AppIdentityDbContext>();
-
-builder.Services.AddScoped<IIdentityService, DMR.Services.Identity.IdentityService>();
+var appDbConnectionString = new SqliteConnectionStringBuilder(builder.Configuration.GetConnectionString("Default"));
+appDbConnectionString.DataSource = Path.Combine(builder.Environment.ContentRootPath, appDbConnectionString.DataSource);
+Directory.CreateDirectory(Path.GetDirectoryName(appDbConnectionString.DataSource)!);
+builder.Services.AddDbContext<ApiDbContext>(options => options.UseSqlite(appDbConnectionString.ToString()));
 
 builder.Services
     .AddAuthentication(ApiKeyAuthenticationOptions.SchemeName)
@@ -132,50 +96,45 @@ builder.Services
 
 builder.Services.AddAuthorization(options =>
 {
-    // Every endpoint requires a valid API key by default unless it opts out with [AllowAnonymous].
-    // KeyController additionally requires the Admin role via its own [Authorize(Roles = ...)] — see
-    // controllers/KeyController.cs.
+    // Every endpoint requires a valid key (master or standard) unless it says [AllowAnonymous].
     options.FallbackPolicy = new AuthorizationPolicyBuilder(ApiKeyAuthenticationOptions.SchemeName)
         .RequireAuthenticatedUser()
         .Build();
+
+    options.AddPolicy(AuthorizationPolicies.MasterKeyOnly, policy => policy
+        .AddAuthenticationSchemes(ApiKeyAuthenticationOptions.SchemeName)
+        .RequireAuthenticatedUser()
+        .RequireClaim(ApiKeyClaimTypes.KeyType, ApiKeyClaimTypes.MasterKeyType));
 });
+
+// Repositories
+builder.Services.AddScoped<IApiKeyRepository, ApiKeyRepository>();
+builder.Services.AddScoped<ILogRepository, LogRepository>();
+builder.Services.AddScoped<IDmrDatasetRepository, DmrDatasetRepository>();
+builder.Services.AddScoped<IDmrWorkerRunRepository, DmrWorkerRunRepository>();
+
+// Managers
+builder.Services.AddScoped<IHealthManager, HealthManager>();
+builder.Services.AddScoped<IDmrIngestManager, DmrIngestManager>();
+
+// External services
+builder.Services.AddScoped<IFtpService, FtpService>();
+
+// Workers
+builder.Services.AddHostedService<LogCleanupWorker>();
+builder.Services.AddHostedService<DmrWorker>();
 
 var app = builder.Build();
 
-// Applies pending EF Core migrations (see data/migrations/) to app_dbs/identity.db and seeds the fixed
-// Admin/ApiKeyHolder roles (see data/seeds/). Re-running this against a missing/deleted identity.db
-// recreates it from scratch, table by table, from the migration history — see data/README.md.
-using (var scope = app.Services.CreateScope())
+await using (var scope = app.Services.CreateAsyncScope())
 {
-    var db = scope.ServiceProvider.GetRequiredService<AppIdentityDbContext>();
-    await db.Database.MigrateAsync();
-
-    var identityService = scope.ServiceProvider.GetRequiredService<IIdentityService>();
-    await identityService.EnsureSeededAsync();
+    var dbContext = scope.ServiceProvider.GetRequiredService<ApiDbContext>();
+    await dbContext.Database.MigrateAsync();
+    await DataSeeder.SeedAsync(dbContext);
 }
 
-// Configure the HTTP request pipeline.
-// Logs one structured line per request (method, path, status code, elapsed ms) into the same Console +
-// SQLite sinks as everything else — placed first so it wraps the entire pipeline below, including the "/"
-// redirect and Swagger.
-app.UseSerilogRequestLogging();
+app.UseExceptionHandler();
 
-// Swagger is intentionally enabled in every environment (not just Development) so the API stays
-// self-documenting in production too — see the "/" redirect below.
-app.UseSwagger();
-app.UseSwaggerUI(options =>
-{
-    // Collapse each controller group to a single line by default (e.g. "Key") — clicking it expands the
-    // list of operations (Create, etc.) without auto-expanding their full request/response detail.
-    options.DocExpansion(Swashbuckle.AspNetCore.SwaggerUI.DocExpansion.None);
-    // -1 hides the "Schemas" section at the bottom of the page entirely; it's not meant to be browsed.
-    options.DefaultModelsExpandDepth(-1);
-});
-
-// A bare GET / has nothing to serve on its own; send visitors straight to the Swagger UI so the API
-// docs are discoverable without knowing the /swagger path up front. Plain middleware, not a mapped
-// endpoint — it's just a redirect, so it never touches routing/endpoint metadata and skips the
-// authentication/authorization pipeline entirely (no need for an AllowAnonymous exception).
 app.Use(async (context, next) =>
 {
     if (context.Request.Path == "/" && HttpMethods.IsGet(context.Request.Method))
@@ -185,6 +144,16 @@ app.Use(async (context, next) =>
     }
 
     await next();
+});
+
+app.MapOpenApi().AllowAnonymous();
+
+app.UseSwaggerUI(options =>
+{
+    options.SwaggerEndpoint("/openapi/v1.json", apiName);
+    options.DocumentTitle = apiName;
+    options.DocExpansion(Swashbuckle.AspNetCore.SwaggerUI.DocExpansion.None);
+    options.DefaultModelsExpandDepth(-1);
 });
 
 app.UseHttpsRedirection();

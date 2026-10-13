@@ -1,6 +1,6 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps &lt;ns:MaaleNormStruktur&gt; — the measurement standard (e.g. "WLTP") a fuel/power source's
 /// consumption and emission figures were measured under. Nested inside <see cref="DrivmiddelStrukturXml"/>,

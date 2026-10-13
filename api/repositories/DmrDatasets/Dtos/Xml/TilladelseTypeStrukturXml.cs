@@ -1,6 +1,6 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps &lt;ns:TilladelseTypeStruktur&gt; — a permit type code/name (e.g. "Vognmandskørsel"),
 /// nested inside <see cref="TilladelseStrukturXml"/>.</summary>

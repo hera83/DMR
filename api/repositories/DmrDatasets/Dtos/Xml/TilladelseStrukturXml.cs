@@ -1,9 +1,9 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps &lt;ns:TilladelseStruktur&gt; — one permit (up to 4 observed per vehicle), nested inside
-/// <see cref="TilladelseItemXml"/>. Written to the <c>KoeretoejTilladelse</c> child table — see services/dmr/docs.</summary>
+/// <see cref="TilladelseItemXml"/>. Written to the <c>KoeretoejTilladelse</c> child table — see Documents/DmrDatasets.md.</summary>
 [XmlType(Namespace = DmrXmlNamespace.Value)]
 public sealed class TilladelseStrukturXml
 {

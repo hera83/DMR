@@ -1,6 +1,6 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps &lt;ns:DrivkraftTypeStruktur&gt; — a power-source code/name (e.g. "Diesel", "El"), nested
 /// inside <see cref="DrivmiddelStrukturXml"/>.</summary>

@@ -1,11 +1,11 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps &lt;ns:KoeretoejOplysningGrundStruktur&gt; — the bulk of a vehicle's technical data, nested
 /// inside <see cref="StatistikXml"/>. Date/time fields are kept as raw strings here (not parsed) so a
-/// malformed value can never abort the whole streaming import — <c>DmrService</c> parses them when writing
-/// rows and logs (rather than throws) on failure. See services/dmr/docs.</summary>
+/// malformed value can never abort the whole streaming import — <c>DmrDatasetRepository</c> parses them when writing
+/// rows and logs (rather than throws) on failure. See Documents/DmrDatasets.md.</summary>
 [XmlType(Namespace = DmrXmlNamespace.Value)]
 public sealed class KoeretoejOplysningGrundStrukturXml
 {

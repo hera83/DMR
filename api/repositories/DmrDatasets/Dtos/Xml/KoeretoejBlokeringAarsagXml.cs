@@ -1,6 +1,6 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps &lt;ns:KoeretoejBlokeringAarsag&gt; — one blocking-reason code/name (e.g. "Totalskadet
 /// køretøj"), nested inside <see cref="KoeretoejBlokeringAarsagListeXml"/>.</summary>

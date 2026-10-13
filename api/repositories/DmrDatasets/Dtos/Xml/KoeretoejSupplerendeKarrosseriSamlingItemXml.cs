@@ -1,6 +1,6 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps one &lt;ns:KoeretoejSupplerendeKarrosseriSamling&gt; entry (up to 4 observed per vehicle),
 /// wrapping a nested &lt;ns:KoeretoejSupplerendeKarrosseriTypeStruktur&gt;.</summary>

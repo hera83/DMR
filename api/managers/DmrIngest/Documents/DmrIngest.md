@@ -1,0 +1,23 @@
+# DmrIngest (manager)
+
+**Formål:** Én kørsel af DMR-indlæsningen: list FTP → spring over, hvis uændret → hent → importér → ryd gamle datasæt op.
+**Brug det når:** opgaven handler om at hente og indlæse en ny DMR-eksport, eller om at vide, om det er sket for nylig.
+**Brug det ikke til:** opslag af køretøjer (brug `IDmrDatasetRepository` direkte).
+**Kombinerer:** `IFtpService`, `IDmrDatasetRepository` og `IDmrWorkerRunRepository`. Kaldes af `DmrWorker`.
+
+## Metoder
+| Metode | Beskrivelse |
+|---|---|
+| `HasSucceededSinceAsync(DateTime since)` | `true`, hvis en kørsel er lykkedes på eller efter `since` (UTC). Bruges af `DmrWorker` til at afgøre, om det aktuelle tidsvindue allerede er klaret. |
+| `RunAsync()` | Kører hele forløbet én gang og logger det som én `DmrWorkerRuns`-række. Returnerer `true` ved succes (også "Database is up to date."). Fanger og logger alle fejl undtagen annullering. |
+
+## Forløb
+1. `StartAsync` gemmer kørselsrækken med det samme, så et crash kan ses.
+2. Nyeste fil i FTP-mappen `ESStatistikListeModtag` (efter `ModifiedAt`).
+3. Samme navn og ændringstid som nyeste datasæt → succes uden download.
+4. `DownloadFileAsync` → `ImportAsync` (timer på den fulde eksport) → `PruneAsync(2)`.
+5. `CompleteAsync` i `finally` med `CancellationToken.None`.
+
+## Faldgruber
+- Ved nedlukning midt i en kørsel gemmes rækken med `Succeeded = null`.
+- Mangler FTP-serverens ændringstid, så hentes filen altid igen, fordi det ikke kan afgøres sikkert, om den er ændret.

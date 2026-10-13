@@ -1,10 +1,10 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps &lt;ns:KoeretoejSupplerendeKarrosseriSamlingStruktur&gt;, nested inside
 /// <see cref="KoeretoejOplysningGrundStrukturXml"/>. Written to the <c>KoeretoejSupplerendeKarrosseri</c>
-/// child table — see services/dmr/docs.</summary>
+/// child table — see Documents/DmrDatasets.md.</summary>
 [XmlType(Namespace = DmrXmlNamespace.Value)]
 public sealed class KoeretoejSupplerendeKarrosseriSamlingStrukturXml
 {

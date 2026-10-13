@@ -1,6 +1,6 @@
 using System.Xml.Serialization;
 
-namespace DMR.Services.Dmr.Dtos.Xml;
+namespace api.Repositories.DmrDatasets.Dtos.Xml;
 
 /// <summary>Maps &lt;ns:KoeretoejMiljoeOplysningStruktur&gt; — environmental/emission figures, nested inside
 /// <see cref="KoeretoejOplysningGrundStrukturXml"/>. All fields are flat direct children (confirmed against
@@ -15,7 +15,7 @@ public sealed class KoeretoejMiljoeOplysningStrukturXml
     // double reader (XmlConvert.ToDouble) does. Every other small-measurement field on this struct carries
     // the same risk even though only Partikler has actually been seen doing it yet, so all of them were
     // widened together rather than waiting to find each one the hard way (same reasoning as
-    // KoeretoejOplysningTraekkendeAksler — see "Per-record resilience" in services/dmr/docs). double loses
+    // KoeretoejOplysningTraekkendeAksler — see "Per-record resilience" in Documents/DmrDatasets.md). double loses
     // nothing meaningful here: these are physical measurements, not exact-decimal financial values, and the
     // destination SQLite column type is REAL (an 8-byte float) either way.
     [XmlElement("KoeretoejMiljoeOplysningEmissionCO")]
