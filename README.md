@@ -11,7 +11,8 @@ disk instead of hitting the register on every request.
 
 - **Vehicle lookup** by Danish registration number: `GET /Dmr/GetVehicle/{registreringNummer}`.
 - **Automatic ingest** four times a day (00:00 / 06:00 / 12:00 / 18:00 local time): list the FTP export →
-  skip if unchanged → download → unpack → convert to SQLite → register the dataset → prune old datasets.
+  skip if unchanged → download (resumable) → stream the XML straight out of the zip into SQLite → register the
+  dataset → prune old datasets.
 - **API-key authentication** (`x-api-key` header) on every endpoint, with a master key for managing keys and
   reading logs.
 - **Health check** at `GET /Health/Check` (anonymous) including DMR data freshness.
@@ -41,7 +42,7 @@ api/                  the Web API project (api.csproj, root namespace api)
   bgWorkers/          background jobs (DmrWorker, LogCleanupWorker)
   data/               EF Core: ApiDbContext, models, configurations, migrations, seeds
   app_dbs/            SQLite databases (gitignored, created at runtime)
-  app_files/          temporary download/unpack folders (gitignored, created at runtime)
+  app_files/          temporary download folder (gitignored, created at runtime)
 ```
 
 Each repository, manager and service has a `Documents/<name>.md` describing what it does.

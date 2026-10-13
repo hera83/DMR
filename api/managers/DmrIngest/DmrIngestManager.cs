@@ -66,8 +66,8 @@ public class DmrIngestManager(
                 SourceFileModifiedAt = latestFile.ModifiedAt ?? DateTime.UtcNow
             }, cancellationToken);
             logger.LogInformation(
-                "DMR ingest: imported {RecordsImported} vehicle(s) ({RecordsSkipped} skipped) into {DatabaseFileName} in {Duration}.",
-                import.RecordsImported, import.RecordsSkipped, import.Dataset.DatabaseFileName, import.Duration);
+                "DMR ingest: imported {RecordsImported} vehicle(s) ({DuplicateRecords} duplicate record(s) resolved, {RecordsSkipped} skipped) into {DatabaseFileName} in {Duration}.",
+                import.RecordsImported, import.DuplicateRecords, import.RecordsSkipped, import.Dataset.DatabaseFileName, import.Duration);
 
             var pruned = await dmrDatasetRepository.PruneAsync(MaxRetainedDatasets, cancellationToken);
             if (pruned > 0)
@@ -79,7 +79,9 @@ public class DmrIngestManager(
             outcome.Message = $"Ingested new dataset from '{latestFile.Name}'.";
             return true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        // Only our own token means shutdown. An OperationCanceledException from a timeout inside FTP or SQLite is a
+        // failed run and must be recorded as one.
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             logger.LogError(ex, "DMR ingest run {RunId} failed.", run.Id);
             outcome.Succeeded = false;

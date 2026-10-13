@@ -9,15 +9,16 @@
 | Metode | Beskrivelse |
 |---|---|
 | `HasSucceededSinceAsync(DateTime since)` | `true`, hvis en kørsel er lykkedes på eller efter `since` (UTC). Bruges af `DmrWorker` til at afgøre, om det aktuelle tidsvindue allerede er klaret. |
-| `RunAsync()` | Kører hele forløbet én gang og logger det som én `DmrWorkerRuns`-række. Returnerer `true` ved succes (også "Database is up to date."). Fanger og logger alle fejl undtagen annullering. |
+| `RunAsync()` | Kører hele forløbet én gang og logger det som én `DmrWorkerRuns`-række. Returnerer `true` ved succes (også "Database is up to date."). Fanger og logger alle fejl undtagen nedlukning (annullering af dens egen token). |
 
 ## Forløb
 1. `StartAsync` gemmer kørselsrækken med det samme, så et crash kan ses.
 2. Nyeste fil i FTP-mappen `ESStatistikListeModtag` (efter `ModifiedAt`).
 3. Samme navn og ændringstid som nyeste datasæt → succes uden download.
-4. `DownloadFileAsync` → `ImportAsync` (timer på den fulde eksport) → `PruneAsync(2)`.
+4. `DownloadFileAsync` (springes over eller genoptages, hvis zip'en allerede ligger der helt eller delvist) → `ImportAsync` (~30-40 min på den fulde eksport) → `PruneAsync(2)`.
 5. `CompleteAsync` i `finally` med `CancellationToken.None`.
 
 ## Faldgruber
-- Ved nedlukning midt i en kørsel gemmes rækken med `Succeeded = null`.
+- Ved nedlukning midt i en kørsel gemmes rækken med `Succeeded = null`. En `OperationCanceledException` fra en timeout i FTP eller SQLite er derimod en fejlet kørsel.
+- En fejlet kørsel prøves igen efter 15 min (`DmrWorker`). Zip'en bliver liggende, så det koster ikke en ny download. Kun en beskadiget zip slettes og hentes igen.
 - Mangler FTP-serverens ændringstid, så hentes filen altid igen, fordi det ikke kan afgøres sikkert, om den er ændret.

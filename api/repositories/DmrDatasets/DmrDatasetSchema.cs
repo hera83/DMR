@@ -8,6 +8,14 @@ namespace api.Repositories.DmrDatasets;
 /// </summary>
 internal static class DmrDatasetSchema
 {
+    /// <summary>
+    /// Extra column on every child table: the rowid of the <c>Koeretoej</c> row the child row was written with. Only
+    /// the import uses it, to drop the child rows of a replaced duplicate in one pass (see
+    /// <see cref="VehicleBatchWriter.Finish"/>). Lookups select the <c>*Columns</c> lists, which don't include it, so
+    /// dataset files built before it existed read the same way.
+    /// </summary>
+    public const string ParentRowIdColumn = "KoeretoejRowId";
+
     public static readonly (string Name, string SqlType)[] KoeretoejColumns =
     [
         ("KoeretoejIdent", "TEXT PRIMARY KEY"),
@@ -179,37 +187,45 @@ internal static class DmrDatasetSchema
         ("DetaljeReferenceKoeretoejIdent", "TEXT")
     ];
 
+    public static readonly (string Table, (string Name, string SqlType)[] Columns)[] ChildTables =
+    [
+        ("KoeretoejAnvendelse", AnvendelseColumns),
+        ("KoeretoejSupplerendeKarrosseri", SupplerendeKarrosseriColumns),
+        ("KoeretoejDrivmiddel", DrivmiddelColumns),
+        ("KoeretoejUdstyr", UdstyrColumns),
+        ("KoeretoejBlokeringAarsag", BlokeringAarsagColumns),
+        ("KoeretoejTilladelse", TilladelseColumns)
+    ];
+
+    /// <summary>
+    /// Tables only. Koeretoej's primary key is the one index maintained while rows go in — the import finds duplicates
+    /// through it. Every other index comes from <see cref="CreateIndexes"/> once all rows are in: KoeretoejIdent arrives
+    /// in random order, so an index maintained row by row is written at random places for the whole import.
+    /// </summary>
     public static void CreateTables(SqliteConnection connection)
     {
         using var command = connection.CreateCommand();
         command.CommandText = string.Join('\n',
-            BuildCreateTableSql("Koeretoej", KoeretoejColumns),
-            BuildCreateTableSql("KoeretoejAnvendelse", AnvendelseColumns),
-            "CREATE INDEX IX_KoeretoejAnvendelse_KoeretoejIdent ON KoeretoejAnvendelse(KoeretoejIdent);",
-            BuildCreateTableSql("KoeretoejSupplerendeKarrosseri", SupplerendeKarrosseriColumns),
-            "CREATE INDEX IX_KoeretoejSupplerendeKarrosseri_KoeretoejIdent ON KoeretoejSupplerendeKarrosseri(KoeretoejIdent);",
-            BuildCreateTableSql("KoeretoejDrivmiddel", DrivmiddelColumns),
-            "CREATE INDEX IX_KoeretoejDrivmiddel_KoeretoejIdent ON KoeretoejDrivmiddel(KoeretoejIdent);",
-            BuildCreateTableSql("KoeretoejUdstyr", UdstyrColumns),
-            "CREATE INDEX IX_KoeretoejUdstyr_KoeretoejIdent ON KoeretoejUdstyr(KoeretoejIdent);",
-            BuildCreateTableSql("KoeretoejBlokeringAarsag", BlokeringAarsagColumns),
-            "CREATE INDEX IX_KoeretoejBlokeringAarsag_KoeretoejIdent ON KoeretoejBlokeringAarsag(KoeretoejIdent);",
-            BuildCreateTableSql("KoeretoejTilladelse", TilladelseColumns),
-            "CREATE INDEX IX_KoeretoejTilladelse_KoeretoejIdent ON KoeretoejTilladelse(KoeretoejIdent);");
+            ChildTables.Select(t => BuildCreateTableSql(t.Table, WithParentRowId(t.Columns)))
+                .Prepend(BuildCreateTableSql("Koeretoej", KoeretoejColumns)));
         command.ExecuteNonQuery();
     }
 
-    /// <summary>Builds <c>Koeretoej</c>'s two lookup indexes (for vehicle lookups) after
-    /// every row is already in, rather than maintaining their B-trees incrementally across ~20 million
-    /// individual inserts — see the comment where this is called from <c>DmrDatasetRepository.ImportToSqlite</c>.</summary>
-    public static void CreateLookupIndexes(SqliteConnection connection)
+    /// <summary>The child tables' KoeretoejIdent indexes (lookups read child rows by it) and Koeretoej's two lookup
+    /// indexes, each built in one sorted pass after the load.</summary>
+    public static void CreateIndexes(SqliteConnection connection)
     {
         using var command = connection.CreateCommand();
-        command.CommandText =
-            "CREATE INDEX IX_Koeretoej_RegistreringNummer ON Koeretoej(RegistreringNummer);\n" +
-            "CREATE INDEX IX_Koeretoej_StelNummer ON Koeretoej(StelNummer);";
+        command.CommandText = string.Join('\n',
+            ChildTables.Select(t => $"CREATE INDEX IX_{t.Table}_KoeretoejIdent ON {t.Table}(KoeretoejIdent);")
+                .Append("CREATE INDEX IX_Koeretoej_RegistreringNummer ON Koeretoej(RegistreringNummer);")
+                .Append("CREATE INDEX IX_Koeretoej_StelNummer ON Koeretoej(StelNummer);"));
         command.ExecuteNonQuery();
     }
+
+    /// <summary>A child table's columns as the import writes them: the read columns plus <see cref="ParentRowIdColumn"/>.</summary>
+    public static (string Name, string SqlType)[] WithParentRowId((string Name, string SqlType)[] columns) =>
+        [.. columns, (ParentRowIdColumn, "INTEGER")];
 
     public static string BuildCreateTableSql(string table, (string Name, string SqlType)[] columns) =>
         $"CREATE TABLE {table} ({string.Join(", ", columns.Select(c => $"{c.Name} {c.SqlType}"))});";
@@ -217,27 +233,4 @@ internal static class DmrDatasetSchema
     public static string BuildInsertSql(string table, (string Name, string SqlType)[] columns) =>
         $"INSERT INTO {table} ({string.Join(", ", columns.Select(c => c.Name))}) " +
         $"VALUES ({string.Join(", ", columns.Select(c => "@" + c.Name))});";
-
-    public static SqliteCommand BuildInsertCommand(SqliteConnection connection, string table, (string Name, string SqlType)[] columns)
-    {
-        var command = connection.CreateCommand();
-        command.CommandText = BuildInsertSql(table, columns);
-        foreach (var column in columns)
-            command.Parameters.Add(new SqliteParameter("@" + column.Name, DBNull.Value));
-        return command;
-    }
-
-    /// <summary>A "delete every row for this vehicle" command for one table — used only by
-    /// <see cref="VehicleBatchWriter"/>'s duplicate-<c>KoeretoejIdent</c> handling (see
-    /// <see cref="VehicleBatchWriter.Add"/>), never on the normal per-vehicle path.</summary>
-    public static SqliteCommand BuildDeleteCommand(SqliteConnection connection, string table)
-    {
-        var command = connection.CreateCommand();
-        command.CommandText = $"DELETE FROM {table} WHERE KoeretoejIdent = @KoeretoejIdent;";
-        command.Parameters.Add(new SqliteParameter("@KoeretoejIdent", DBNull.Value));
-        return command;
-    }
-
-    public static void SetParam(SqliteCommand command, string name, object? value) =>
-        command.Parameters[name]!.Value = value ?? (object)DBNull.Value;
 }

@@ -1,32 +1,37 @@
 # DmrDatasets (repository)
 
-**Formål:** Konverterer Motorstyrelsens DMR-eksport (`ESStatistikListeModtag`, en zip med en XML-fil på ~120 GB) til en SQLite-fil pr. datasæt, holder styr på datasættene og slår køretøjer op i det nyeste.
+**Formål:** Konverterer Motorstyrelsens DMR-eksport (`ESStatistikListeModtag`, en zip med én XML-fil på ~120 GB) til en SQLite-fil pr. datasæt, holder styr på datasættene og slår køretøjer op i det nyeste.
 **Brug det når:** opgaven handler om de indlæste DMR-data: import, oprydning af gamle datasæt eller opslag af køretøjer.
 **Brug det ikke til:** at hente eksporten fra FTP (det er `services/Ftp`) eller at styre selve indlæsningsforløbet (det er `managers/DmrIngest`).
 **Tabeller/filer:**
 - Tabellen `DmrDatasets` i `app.db` (én række pr. datasæt)
-- Datasæt-filerne `app_dbs/dmr_<yyyy-MM-dd>.db` (+ `-wal`/`-shm`), én pr. række i `DmrDatasets`
-- Scratch-mappen `app_files/DmrImport/`, som zip'en pakkes ud i under import
+- Datasæt-filerne `app_dbs/dmr_<yyyy-MM-dd>.db`, én pr. række i `DmrDatasets`. Filer bygget af ældre versioner er i WAL-tilstand og kan have `-wal`/`-shm` ved siden af.
+- Under import: `app_dbs/dmr_<yyyy-MM-dd>.db.building`, som omdøbes ved succes og slettes ved fejl
+- Eksport-zip'en i `app_files/FtpDownloads/` (skrevet af `FtpService`), som `ImportAsync` sletter efter succes, eller hvis den er beskadiget
 
 ## Metoder
 | Metode | Beskrivelse |
 |---|---|
 | `GetLatestAsync()` | Det nyeste datasæt (efter `CreatedAt`), eller `null` hvis intet er indlæst. "Det aktuelle datasæt" betyder altid dette. |
-| `ImportAsync(ImportDmrDatasetDto dto)` | Pakker zip'en ud, streamer XML'en ind i en ny `dmr_<dato>.db`, registrerer rækken og rydder scratch og zip op. Tager timer på den fulde eksport, så den må aldrig awaites i et HTTP-request. Returnerer datasættet + antal importerede/sprungne køretøjer. |
+| `ImportAsync(ImportDmrDatasetDto dto)` | Streamer XML'en direkte ud af zip'en ind i en ny datasæt-fil, flytter den på plads, registrerer rækken og sletter zip'en. Tager ~30-40 min på den fulde eksport (2-kerne laptop), så den må aldrig awaites i et HTTP-request. Returnerer datasættet + antal køretøjer, dublet-poster og sprungne poster. |
 | `PruneAsync(int keep)` | Beholder de `keep` nyeste datasæt og sletter resten: både række og fil. Returnerer antal slettede. |
 | `GetVehicleByRegistreringNummerAsync(string registreringNummer)` | Slår et køretøj op (case-insensitivt) i det nyeste datasæt, inkl. underlister. `null` hvis intet datasæt findes, eller nummeret ikke findes. Hurtig: ét indekseret opslag + seks små forespørgsler. |
 
 ## Filer
-- `DmrDatasetRepository.cs`: tabellen, stier, oprydning. `DmrDatasetRepository.Import.cs`: unpack + XML→SQLite. `DmrDatasetRepository.Vehicles.cs`: opslag.
-- `DmrDatasetSchema.cs`: kolonnelisterne, der styrer både `CREATE TABLE` og `INSERT`, så de aldrig kan drive fra hinanden.
-- `VehicleBatchWriter.cs`: forberedte, genbrugte `INSERT`/`DELETE`-kommandoer og batch-transaktioner.
+- `DmrDatasetRepository.cs`: tabellen, stier, `ImportAsync` og oprydning. `DmrDatasetRepository.Import.cs`: XML→SQLite. `DmrDatasetRepository.Vehicles.cs`: opslag.
+- `DmrDatasetSchema.cs`: kolonnelisterne, der styrer både `CREATE TABLE` og `INSERT`, så de aldrig kan drive fra hinanden, samt tabeller og indekser.
+- `VehicleBatchWriter.cs`: skriver køretøjerne, afgør dubletter og samler mange køretøjer pr. transaktion.
+- `PreparedInsert.cs`: én forberedt `INSERT` på SQLite-handlet med værdier bundet efter position.
+- `Crc32VerifyingStream.cs`: tjekker zip-entry'ens CRC-32 og længde, når XML'en er læst til ende.
 - `Mappers/KoeretoejMapper.cs`: `SqliteDataReader` → `Koeretoej*Dto`. `Mappers/DmrDatasetMapper.cs`: EF-mapper til `DmrDatasets`.
 - `Dtos/Xml/`: ~40 klasser, der spejler eksportens XML 1:1 til `XmlSerializer`. Alle bruger namespacet i `DmrXmlNamespace.Value`.
 
 ## Datasæt-filen
-- Navnet dateres efter **XML-filens egen last-write-tid** (bevaret fra zip-entry'en), ikke importdagen. En sen eller gentaget import får derfor samme navn som de data, den indeholder.
-- Filen genopbygges altid fra bunden. Peger en ældre række på samme filnavn, så erstattes den i samme `SaveChanges` som den nye række (unikt indeks på `DatabaseFileName` som sikkerhedsnet).
+- Navnet dateres efter **XML-entry'ens egen last-write-tid** i zip'en, ikke importdagen. En sen eller gentaget import får derfor samme navn som de data, den indeholder.
+- Filen bygges altid fra bunden under navnet `<fil>.building` og flyttes på plads, når den er færdig. Det aktuelle datasæt svarer derfor på opslag under hele importen, også når samme dags fil genopbygges, og en halvfærdig fil har aldrig et datasæts navn. Peger en ældre række på samme filnavn, så erstattes den i samme `SaveChanges` som den nye række (unikt indeks på `DatabaseFileName` som sikkerhedsnet).
 - Tabeller: `Koeretoej` (én række pr. køretøj, `KoeretoejIdent` er primærnøgle) + børnetabellerne `KoeretoejAnvendelse`, `KoeretoejSupplerendeKarrosseri`, `KoeretoejDrivmiddel`, `KoeretoejUdstyr`, `KoeretoejBlokeringAarsag` og `KoeretoejTilladelse`.
+- Børnetabellerne har en intern kolonne `KoeretoejRowId` (forælderens rowid), som kun importen bruger. Opslag vælger den ikke, så filer fra før den fandtes læses på samme måde.
+- Nye filer er i rollback-journal-tilstand (ikke WAL). De skrives aldrig efter importen, så læsere behøver ingen `-wal`/`-shm`.
 
 ### Kardinalitet (målt på et udsnit med 6.258 køretøjer)
 | Struktur | Maks. pr. køretøj | Modelleret som |
@@ -39,25 +44,49 @@
 | Udstyr | 26 | børnetabel |
 | BlokeringAarsag | 1 i alle udsnit | børnetabel alligevel (se Kendte huller) |
 
-## Robusthed pr. køretøj
+## Dubletter (leasingperioder)
+- **`KoeretoejIdent` er ikke unik i eksporten.** Et leaset køretøj har én `<Statistik>` pr. leasingperiode, i vilkårlig rækkefølge. Eksporten fra 2026-09-06 havde 14.044.826 poster for 12.930.288 køretøjer, altså 1.114.538 ekstra poster (7,9 %). I et udsnit på 112.128 poster var alle dubletter leasede køretøjer; de var ens på nær leasingperioden og enkelte underlister, og den sidste i filen var den nyeste periode i 146 af 298 tilfælde.
+- **Posten med den seneste `LeasingGyldigFra` beholdes.** En manglende eller ulæselig dato tæller som ældst. Ved samme dato vinder den senere post i filen.
+- `VehicleBatchWriter.Add` finder dubletten via primærnøglen, sletter den tabende `Koeretoej`-række med det samme og husker dens rowid. `Finish` sletter derefter alle tabende børnerækker i én omgang via `KoeretoejRowId`.
+- Rowid sættes eksplicit og stiger altid. Ellers ville SQLite genbruge en netop slettet højeste rowid, og en dublet lige efter den post, den erstatter, ville miste sine egne børnerækker.
+
+## Robusthed
 - `XmlSerializer` ignorerer ukendte elementer, så nye felter i eksporten bryder ikke importen.
-- Et felt med en uventet værdi kaster dog under deserialisering. Hvert `<Statistik>` fanges derfor for sig, logges som warning og springes over. Importen fortsætter. Antallet står i `RecordsSkipped`.
+- **Et felt med en uventet værdi** kaster under deserialisering. Den post springes over, og importen fortsætter. De første 100 logges som warning med detaljer, resten tælles kun. Antallet står i `RecordsSkipped`.
 - Set i praksis: `TraekkendeAksler` er en kommasepareret liste (fx `"1, 2"`) og ikke et tal, og `MotorInnovativTeknikAntal` er en decimal (g/km CO2). Begge er udvidet. Dukker et `int?`-felt op i skip-warnings, så skal det udvides på samme måde.
+- **Ødelagt XML stopper importen.** Et ugyldigt tegn eller et forkert tag sætter `XmlReader` i fejltilstand, og derefter returnerer `ReadToFollowing` bare `false`. Importen kræver derfor, at readeren når `EndOfFile`, og fejler ellers, i stedet for at registrere et afkortet datasæt. `CheckCharacters = false` gør, at et escapet kontroltegn (`&#x1A;`) i et tekstfelt gemmes som tekst. Et råt kontroltegn er stadig en fejl.
+- **Zip'ens CRC-32 tjekkes**, når XML'en er læst. Det gør .NET ikke selv. Er zip'en beskadiget (CRC, komprimerede data eller ulæselig), så sletter `ImportAsync` den, og næste kørsel henter den igen.
+- **Skrivefejl stopper importen** (disk fuld, I/O-fejl). Kun parsing springer poster over.
 
 ## Kendte huller
-- **`KoeretoejIdent` er ikke unik i hele eksporten.** En fuld kørsel ramte et par tusinde gentagne id'er flere millioner køretøjer inde. `VehicleBatchWriter.Add` fanger constraint-fejlen (SQLite 19), sletter køretøjet og alle dets børnerækker og indsætter den nye forekomst: "sidste vinder".
 - `KoeretoejBlokeringAarsagListe` er modelleret som liste, men der er kun set én årsag pr. køretøj.
 - `TilladelseTypeDetaljeValg` har kun varianten `VariabelKombination` mappet (reference til et koblet køretøj). Andre varianter droppes stille.
+- Kun den nyeste leasingperiode gemmes. De øvrige perioder for et leaset køretøj findes ikke i datasættet.
 - Opslag sker kun på `RegistreringNummer`. `StelNummer` er indekseret, men har endnu ingen metode.
 - Eksporten indeholder ingen persondata (ingen ejer/bruger/CPR/CVR/adresse).
 
 ## Ydelse
-- **Parsing og skrivning kører på to tråde** med en begrænset `BlockingCollection` imellem (`ParseQueueCapacity`). Det er den største gevinst. Kun skrivetråden rører `SqliteConnection`.
-- **Batch-transaktioner** på 20.000 køretøjer (`BatchSize`) og forberedte, genbrugte kommandoer.
-- `PRAGMA journal_mode=WAL; synchronous=NORMAL; cache_size=-200000; temp_store=MEMORY; mmap_size=268435456`.
-- **Opslagsindekserne** (`RegistreringNummer`, `StelNummer`) bygges først, når alle rækker er inde. Børnetabellernes `KoeretoejIdent`-indeks oprettes med tabellerne, fordi dublet-håndteringen sletter på dem under importen.
-- `Pooling=False` på både skrive- og læseforbindelser. Ellers holder en pooled handle filen låst, så en genimport eller `PruneAsync` ikke kan slette den.
+Målt 2026-10-13 på en Intel i7-6600U (2 kerner) med NVMe-disk, uden for OneDrive. En fuld import tog før 13-14 timer i drift. I samme måling klarede den tidligere skrivevej alene ~4.800 → ~3.900 køretøjer/s (faldende), dvs. godt en time for 14 mio. poster. Resten kom fra udpakningen af ~120 GB, OneDrive-mappen og parsingen, der delte de 2 kerner med skrivningen.
+
+| Del | Nu |
+|---|---|
+| Parsing alene (`XmlSerializer`, én tråd, direkte fra zip) | ~10.000 køretøjer/s, ~68 MB/s XML |
+| Skrivning alene (14 mio. poster) | ~22.000 køretøjer/s, flad hele vejen |
+| Hele importen, parsing + skrivning samtidig (udsnit, 112.128 poster) | ~6.200 køretøjer/s med Server GC (ASP.NET's standard), ~8.000/s med workstation GC |
+| Sletning af dubletters børnerækker (14 mio.) | ~30 s |
+| Indeksbygning efter indlæsning (14 mio.) | ~2,5 min |
+
+En fuld eksport (~14 mio. poster) tager derfor ~30-40 min + ~3 min til dubletter og indekser.
+
+- **Ingen udpakning.** XML'en læses direkte fra zip-entry'en. Det er lige så hurtigt som fra en udpakket fil og sparer at skrive og læse ~120 GB på disken.
+- **Kun primærnøglen under indlæsningen.** `KoeretoejIdent` kommer i tilfældig rækkefølge (målt), så et indeks, der vedligeholdes række for række, skrives tilfældige steder under hele importen. Kun primærnøglen vedligeholdes (dubletter findes gennem den), og `cache_size` på 1 GiB holder den i hukommelsen. Børnetabellernes og opslagsindekserne bygges bagefter i ét sorteret gennemløb hver (`CreateIndexes`).
+- **Binding efter position** (`PreparedInsert`). Gennem `SqliteCommand` matches hver værdi med sin parameter efter navn to gange pr. række. Med ~110 kolonner pr. køretøj var det ~75 % af skrivetiden (6.650 → ~25.000 køretøjer/s).
+- **Engangs-build:** `journal_mode=OFF`, `synchronous=OFF` og `locking_mode=EXCLUSIVE`. Filen slettes ved fejl, så der er ingen crash-sikkerhed at betale for. 500.000 køretøjer pr. transaktion, fordi hver commit skriver alle primærnøgle-sider, der er rørt siden sidst.
+- **Parsing og skrivning på to tråde** med en begrænset kø imellem (`ParseQueueCapacity`). Kun skrivetråden rører `SqliteConnection`. Stopper skrivetråden, opdager parseren det, så den ikke blokerer for evigt på en fuld kø.
+- `Pooling=False` på både skrive- og læseforbindelser. Ellers holder en pooled handle filen låst, så den ikke kan flyttes på plads eller slettes af `PruneAsync`.
+- Hukommelse under import: op til ~1,5-2 GB (SQLite-cachen på 1 GiB + parsing).
 
 ## Faldgruber
 - `RegistreringNummer` er `TEXT COLLATE NOCASE` på kolonnen, og forespørgslen skriver også `COLLATE NOCASE`. Kolonnens collation gør, at indekset bruges. Forespørgslens gør, at opslaget stadig er case-insensitivt mod filer bygget før kolonnen fik collation. Fjern ingen af dem.
-- `ImportAsync` sletter zip-filen efter en vellykket import. Fejler importen, bliver zip og udpakkede filer liggende til fejlsøgning. De udpakkede filer ryddes ved næste import, og zip'en overskrives ved næste download.
+- Fejler importen af andre grunde end en beskadiget zip, bliver zip'en liggende, og næste kørsel bruger den uden ny download.
+- Et råt kontroltegn i eksporten får hver import til at fejle med en `XmlException`, der peger på linje og position. Det kan kun løses ved at filtrere tegnet væk, før XML'en læses.

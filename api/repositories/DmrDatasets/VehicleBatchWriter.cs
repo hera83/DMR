@@ -1,3 +1,4 @@
+using System.Globalization;
 using api.Repositories.DmrDatasets.Dtos.Xml;
 using Microsoft.Data.Sqlite;
 using static api.Repositories.DmrDatasets.DmrDatasetSchema;
@@ -5,99 +6,106 @@ using static api.Repositories.DmrDatasets.DmrDatasetSchema;
 namespace api.Repositories.DmrDatasets;
 
 /// <summary>
-/// Owns one prepared, reusable <see cref="SqliteCommand"/> per table and batches vehicles into
-/// transactions of <c>batchSize</c> records — both are what make writing millions of rows fast:
-/// preparing each INSERT once instead of per row, and committing many rows per transaction instead of
-/// one. Only ever used from the single writer thread in <c>DmrDatasetRepository.ImportToSqlite</c>.
+/// Writes vehicles into a dataset file under construction. Only ever used from the single writer thread in
+/// <c>DmrDatasetRepository.ImportToSqlite</c>. What keeps ~14 million vehicles at minutes instead of hours (see
+/// Documents/DmrDatasets.md "Ydelse"):
+/// <list type="bullet">
+/// <item>One <see cref="PreparedInsert"/> per table, values bound by position, many vehicles per transaction.</item>
+/// <item>Koeretoej's primary key is the only index maintained during the load (the import's page cache keeps it in
+/// memory); every other index is built afterwards by <see cref="DmrDatasetSchema.CreateIndexes"/>.</item>
+/// <item>Duplicates never touch the child tables during the load (see <see cref="Add"/> and <see cref="Finish"/>).</item>
+/// </list>
 /// </summary>
 internal sealed class VehicleBatchWriter : IDisposable
 {
-    /// <summary>SQLite primary result code for a constraint violation (<c>SQLITE_CONSTRAINT</c>).
-    /// <c>KoeretoejIdent</c> is the only constrained column anywhere in this schema (it's the
-    /// <c>Koeretoej</c> table's primary key — see <see cref="DmrDatasetSchema.KoeretoejColumns"/>), so seeing this code
-    /// while inserting into <c>Koeretoej</c> can only mean one thing: the export listed the same
-    /// vehicle more than once. Seen for real on a full production run — a dense burst of thousands of
-    /// repeated <c>KoeretoejIdent</c> values, several million records into a ~120 GB export (see
-    /// Documents/DmrDatasets.md "Kendte huller").</summary>
-    private const int SqliteConstraintViolationErrorCode = 19;
+    private const string ParentRowIdParameter = "@" + ParentRowIdColumn;
 
     private readonly SqliteConnection _connection;
     private readonly int _batchSize;
-    private readonly SqliteCommand _insertKoeretoej;
-    private readonly SqliteCommand _insertAnvendelse;
-    private readonly SqliteCommand _insertSupplerendeKarrosseri;
-    private readonly SqliteCommand _insertDrivmiddel;
-    private readonly SqliteCommand _insertUdstyr;
-    private readonly SqliteCommand _insertBlokeringAarsag;
-    private readonly SqliteCommand _insertTilladelse;
-
-    // One DELETE per table, all keyed on KoeretoejIdent — only ever used by the duplicate-KoeretoejIdent
-    // path in Add() below, to fully wipe a vehicle (main row + every child row) before re-inserting it
-    // fresh so the newer occurrence in the file wins outright, never mixing with the stale child rows
-    // of the earlier occurrence.
+    private readonly SqliteCommand _findKoeretoej;
     private readonly SqliteCommand _deleteKoeretoej;
-    private readonly SqliteCommand _deleteAnvendelse;
-    private readonly SqliteCommand _deleteSupplerendeKarrosseri;
-    private readonly SqliteCommand _deleteDrivmiddel;
-    private readonly SqliteCommand _deleteUdstyr;
-    private readonly SqliteCommand _deleteBlokeringAarsag;
-    private readonly SqliteCommand _deleteTilladelse;
+    private readonly PreparedInsert _insertKoeretoej;
+    private readonly PreparedInsert _insertAnvendelse;
+    private readonly PreparedInsert _insertSupplerendeKarrosseri;
+    private readonly PreparedInsert _insertDrivmiddel;
+    private readonly PreparedInsert _insertUdstyr;
+    private readonly PreparedInsert _insertBlokeringAarsag;
+    private readonly PreparedInsert _insertTilladelse;
+
+    /// <summary>Rowids of Koeretoej rows replaced by a later duplicate; their child rows are deleted in <see cref="Finish"/>.</summary>
+    private readonly List<long> _replacedRowIds = [];
 
     private SqliteTransaction? _transaction;
     private int _pending;
+    private long _lastRowId;
+
+    /// <summary>Distinct vehicles written (one Koeretoej row each).</summary>
+    public int Vehicles { get; private set; }
+
+    /// <summary>Records for a KoeretoejIdent that was already written, whether they replaced it or were dropped.</summary>
+    public int DuplicateRecords { get; private set; }
 
     public VehicleBatchWriter(SqliteConnection connection, int batchSize)
     {
         _connection = connection;
         _batchSize = batchSize;
 
-        _insertKoeretoej = BuildInsertCommand(connection, "Koeretoej", KoeretoejColumns);
-        _insertAnvendelse = BuildInsertCommand(connection, "KoeretoejAnvendelse", AnvendelseColumns);
-        _insertSupplerendeKarrosseri = BuildInsertCommand(connection, "KoeretoejSupplerendeKarrosseri", SupplerendeKarrosseriColumns);
-        _insertDrivmiddel = BuildInsertCommand(connection, "KoeretoejDrivmiddel", DrivmiddelColumns);
-        _insertUdstyr = BuildInsertCommand(connection, "KoeretoejUdstyr", UdstyrColumns);
-        _insertBlokeringAarsag = BuildInsertCommand(connection, "KoeretoejBlokeringAarsag", BlokeringAarsagColumns);
-        _insertTilladelse = BuildInsertCommand(connection, "KoeretoejTilladelse", TilladelseColumns);
+        _findKoeretoej = connection.CreateCommand();
+        _findKoeretoej.CommandText = "SELECT rowid, LeasingGyldigFra FROM Koeretoej WHERE KoeretoejIdent = @KoeretoejIdent;";
+        _findKoeretoej.Parameters.Add(new SqliteParameter("@KoeretoejIdent", DBNull.Value));
+        _deleteKoeretoej = connection.CreateCommand();
+        _deleteKoeretoej.CommandText = "DELETE FROM Koeretoej WHERE rowid = @RowId;";
+        _deleteKoeretoej.Parameters.Add(new SqliteParameter("@RowId", DBNull.Value));
 
-        _deleteKoeretoej = BuildDeleteCommand(connection, "Koeretoej");
-        _deleteAnvendelse = BuildDeleteCommand(connection, "KoeretoejAnvendelse");
-        _deleteSupplerendeKarrosseri = BuildDeleteCommand(connection, "KoeretoejSupplerendeKarrosseri");
-        _deleteDrivmiddel = BuildDeleteCommand(connection, "KoeretoejDrivmiddel");
-        _deleteUdstyr = BuildDeleteCommand(connection, "KoeretoejUdstyr");
-        _deleteBlokeringAarsag = BuildDeleteCommand(connection, "KoeretoejBlokeringAarsag");
-        _deleteTilladelse = BuildDeleteCommand(connection, "KoeretoejTilladelse");
+        // The rowid is set explicitly and only ever grows. SQLite would otherwise hand a just-deleted highest rowid to
+        // the next row, so a duplicate right after the record it replaces would inherit that record's rowid and lose
+        // its own child rows in Finish.
+        _insertKoeretoej = new PreparedInsert(connection, BuildInsertSql("Koeretoej", [("rowid", ""), .. KoeretoejColumns]));
+        _insertAnvendelse = ChildInsert("KoeretoejAnvendelse", AnvendelseColumns);
+        _insertSupplerendeKarrosseri = ChildInsert("KoeretoejSupplerendeKarrosseri", SupplerendeKarrosseriColumns);
+        _insertDrivmiddel = ChildInsert("KoeretoejDrivmiddel", DrivmiddelColumns);
+        _insertUdstyr = ChildInsert("KoeretoejUdstyr", UdstyrColumns);
+        _insertBlokeringAarsag = ChildInsert("KoeretoejBlokeringAarsag", BlokeringAarsagColumns);
+        _insertTilladelse = ChildInsert("KoeretoejTilladelse", TilladelseColumns);
 
         BeginBatch();
+
+        PreparedInsert ChildInsert(string table, (string Name, string SqlType)[] columns) =>
+            new(connection, BuildInsertSql(table, WithParentRowId(columns)));
     }
 
+    /// <summary>
+    /// Writes one vehicle. KoeretoejIdent is not unique in the export: a leased vehicle has one record per leasing
+    /// period, in no particular order. Of several records for the same vehicle, the one with the latest
+    /// <c>LeasingGyldigFra</c> is kept (a missing date counts as oldest; on equal dates the later record wins). The
+    /// losing Koeretoej row is deleted right away through the in-memory primary key; its child rows are left for
+    /// <see cref="Finish"/>, which removes them all in one pass instead of an indexed DELETE per child table here.
+    /// </summary>
     public void Add(StatistikXml vehicle)
     {
-        try
+        if (FindKoeretoej(vehicle.KoeretoejIdent!) is { } earlier)
         {
-            WriteKoeretoej(vehicle);
+            DuplicateRecords++;
+            if (!StartsSameOrLater(vehicle.LeasingGyldigFra, earlier.LeasingGyldigFra))
+                return;
+
+            _deleteKoeretoej.Parameters[0].Value = earlier.RowId;
+            _deleteKoeretoej.ExecuteNonQuery();
+            _replacedRowIds.Add(earlier.RowId);
         }
-        catch (SqliteException ex) when (ex.SqliteErrorCode == SqliteConstraintViolationErrorCode)
+        else
         {
-            // Duplicate KoeretoejIdent — see SqliteConstraintViolationErrorCode above. This is the rare
-            // path (a handful of thousand times across tens of millions of vehicles, going by the one
-            // full run that hit it), so paying for a full delete-then-reinsert only here, instead of on
-            // every single vehicle, is what keeps the normal one-row-per-vehicle path free of any added
-            // cost. The transaction itself is unaffected by SQLite's default ABORT conflict resolution
-            // above — it aborts just the failed INSERT, so the DELETEs and retry below still run inside
-            // the same batch transaction as everything else.
-            // Non-null: the caller (DmrDatasetRepository.ImportToSqlite's loop) already skips any vehicle with a null/empty
-            // KoeretoejIdent before ever reaching Add(), so WriteKoeretoej could only have failed on
-            // this constraint with a real value here.
-            DeleteVehicle(vehicle.KoeretoejIdent!);
-            WriteKoeretoej(vehicle);
+            Vehicles++;
         }
 
-        WriteAnvendelseList(vehicle);
-        WriteSupplerendeKarrosseriList(vehicle);
-        WriteDrivmiddelList(vehicle);
-        WriteUdstyrList(vehicle);
-        WriteBlokeringAarsagList(vehicle);
-        WriteTilladelseList(vehicle);
+        var rowId = ++_lastRowId;
+        WriteKoeretoej(vehicle, rowId);
+        WriteAnvendelseList(vehicle, rowId);
+        WriteSupplerendeKarrosseriList(vehicle, rowId);
+        WriteDrivmiddelList(vehicle, rowId);
+        WriteUdstyrList(vehicle, rowId);
+        WriteBlokeringAarsagList(vehicle, rowId);
+        WriteTilladelseList(vehicle, rowId);
 
         if (++_pending >= _batchSize)
         {
@@ -106,46 +114,64 @@ internal sealed class VehicleBatchWriter : IDisposable
         }
     }
 
-    public void Flush()
+    /// <summary>Commits the last batch and deletes the child rows of every replaced duplicate. Call once, after the last <see cref="Add"/>.</summary>
+    public void Finish()
     {
-        if (_pending > 0)
-            CommitBatch();
+        // Unconditionally: when the last vehicle completed a batch, an empty transaction is still open.
+        CommitBatch();
+        if (_replacedRowIds.Count == 0)
+            return;
+
+        using var transaction = _connection.BeginTransaction();
+        Execute("CREATE TEMP TABLE ReplacedKoeretoej (RowId INTEGER PRIMARY KEY);", transaction);
+        using (var insert = _connection.CreateCommand())
+        {
+            insert.Transaction = transaction;
+            insert.CommandText = "INSERT INTO temp.ReplacedKoeretoej (RowId) VALUES (@RowId);";
+            var rowId = insert.Parameters.Add(new SqliteParameter("@RowId", DBNull.Value));
+            foreach (var replacedRowId in _replacedRowIds)
+            {
+                rowId.Value = replacedRowId;
+                insert.ExecuteNonQuery();
+            }
+        }
+
+        foreach (var (table, _) in ChildTables)
+            Execute($"DELETE FROM {table} WHERE {ParentRowIdColumn} IN (SELECT RowId FROM temp.ReplacedKoeretoej);", transaction);
+        Execute("DROP TABLE temp.ReplacedKoeretoej;", transaction);
+        transaction.Commit();
     }
 
-    private void DeleteVehicle(string koeretoejIdent)
+    private (long RowId, string? LeasingGyldigFra)? FindKoeretoej(string koeretoejIdent)
     {
-        ExecuteDelete(_deleteKoeretoej, koeretoejIdent);
-        ExecuteDelete(_deleteAnvendelse, koeretoejIdent);
-        ExecuteDelete(_deleteSupplerendeKarrosseri, koeretoejIdent);
-        ExecuteDelete(_deleteDrivmiddel, koeretoejIdent);
-        ExecuteDelete(_deleteUdstyr, koeretoejIdent);
-        ExecuteDelete(_deleteBlokeringAarsag, koeretoejIdent);
-        ExecuteDelete(_deleteTilladelse, koeretoejIdent);
+        _findKoeretoej.Parameters[0].Value = koeretoejIdent;
+        using var reader = _findKoeretoej.ExecuteReader();
+        return reader.Read() ? (reader.GetInt64(0), reader.IsDBNull(1) ? null : reader.GetString(1)) : null;
     }
 
-    private static void ExecuteDelete(SqliteCommand command, string koeretoejIdent)
+    private static bool StartsSameOrLater(string? candidate, string? current) =>
+        Nullable.Compare(ParseDate(candidate), ParseDate(current)) >= 0;
+
+    /// <summary>The export writes dates as xs:date with an offset ("2026-10-03+02:00"). Null if missing or unreadable.</summary>
+    private static DateOnly? ParseDate(string? value) =>
+        value is { Length: >= 10 } &&
+        DateOnly.TryParseExact(value.AsSpan(0, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+            ? date
+            : null;
+
+    private void Execute(string sql, SqliteTransaction transaction)
     {
-        command.Parameters["@KoeretoejIdent"]!.Value = koeretoejIdent;
+        using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
         command.ExecuteNonQuery();
     }
 
     private void BeginBatch()
     {
         _transaction = _connection.BeginTransaction();
-        _insertKoeretoej.Transaction = _transaction;
-        _insertAnvendelse.Transaction = _transaction;
-        _insertSupplerendeKarrosseri.Transaction = _transaction;
-        _insertDrivmiddel.Transaction = _transaction;
-        _insertUdstyr.Transaction = _transaction;
-        _insertBlokeringAarsag.Transaction = _transaction;
-        _insertTilladelse.Transaction = _transaction;
+        _findKoeretoej.Transaction = _transaction;
         _deleteKoeretoej.Transaction = _transaction;
-        _deleteAnvendelse.Transaction = _transaction;
-        _deleteSupplerendeKarrosseri.Transaction = _transaction;
-        _deleteDrivmiddel.Transaction = _transaction;
-        _deleteUdstyr.Transaction = _transaction;
-        _deleteBlokeringAarsag.Transaction = _transaction;
-        _deleteTilladelse.Transaction = _transaction;
     }
 
     private void CommitBatch()
@@ -156,7 +182,7 @@ internal sealed class VehicleBatchWriter : IDisposable
         _pending = 0;
     }
 
-    private void WriteKoeretoej(StatistikXml v)
+    private void WriteKoeretoej(StatistikXml v, long rowId)
     {
         var grund = v.KoeretoejOplysningGrundStruktur;
         var betegnelse = grund?.KoeretoejBetegnelseStruktur;
@@ -172,117 +198,118 @@ internal sealed class VehicleBatchWriter : IDisposable
         var anvendelse = v.KoeretoejAnvendelseStruktur;
 
         var cmd = _insertKoeretoej;
-        SetParam(cmd, "@KoeretoejIdent", v.KoeretoejIdent);
-        SetParam(cmd, "@KoeretoejArtNummer", v.KoeretoejArtNummer);
-        SetParam(cmd, "@KoeretoejArtNavn", v.KoeretoejArtNavn);
-        SetParam(cmd, "@AnvendelseNummer", anvendelse?.Nummer);
-        SetParam(cmd, "@AnvendelseNavn", anvendelse?.Navn);
-        SetParam(cmd, "@LeasingGyldigFra", v.LeasingGyldigFra);
-        SetParam(cmd, "@LeasingGyldigTil", v.LeasingGyldigTil);
-        SetParam(cmd, "@RegistreringNummer", v.RegistreringNummerNummer);
-        SetParam(cmd, "@RegistreringNummerRettighedGyldigFra", v.RegistreringNummerRettighedGyldigFra);
-        SetParam(cmd, "@RegistreringNummerRettighedGyldigTil", v.RegistreringNummerRettighedGyldigTil);
-        SetParam(cmd, "@RegistreringNummerUdloebDato", v.RegistreringNummerUdloebDato);
-        SetParam(cmd, "@OprettetUdFra", grund?.OprettetUdFra);
-        SetParam(cmd, "@Status", grund?.Status);
-        SetParam(cmd, "@StatusDato", grund?.StatusDato);
-        SetParam(cmd, "@FoersteRegistreringDato", grund?.FoersteRegistreringDato);
-        SetParam(cmd, "@StelNummer", grund?.StelNummer);
-        SetParam(cmd, "@StelNummerAnbringelse", grund?.StelNummerAnbringelse);
-        SetParam(cmd, "@TotalVaegt", grund?.TotalVaegt);
-        SetParam(cmd, "@EgenVaegt", grund?.EgenVaegt);
-        SetParam(cmd, "@TekniskTotalVaegt", grund?.TekniskTotalVaegt);
-        SetParam(cmd, "@AkselAntal", grund?.AkselAntal);
-        SetParam(cmd, "@AkselAfstand", grund?.AkselAfstand);
-        SetParam(cmd, "@StoersteAkselTryk", grund?.StoersteAkselTryk);
-        SetParam(cmd, "@TilkoblingMulighed", grund?.TilkoblingMulighed);
-        SetParam(cmd, "@TilkoblingsvaegtUdenBremser", grund?.TilkoblingsvaegtUdenBremser);
-        SetParam(cmd, "@TilkoblingsvaegtMedBremser", grund?.TilkoblingsvaegtMedBremser);
-        SetParam(cmd, "@TypeAnmeldelseNummer", grund?.TypeAnmeldelseNummer);
-        SetParam(cmd, "@TypeGodkendelseNummer", grund?.TypeGodkendelseNummer);
-        SetParam(cmd, "@TypegodkendtKategori", grund?.TypegodkendtKategori);
-        SetParam(cmd, "@EUVariant", grund?.EUVariant);
-        SetParam(cmd, "@EUVersion", grund?.EUVersion);
-        SetParam(cmd, "@Kommentar", grund?.Kommentar);
-        SetParam(cmd, "@AntalDoere", grund?.AntalDoere);
-        SetParam(cmd, "@AntalGear", grund?.AntalGear);
-        SetParam(cmd, "@Trafikskade", grund?.Trafikskade);
-        SetParam(cmd, "@NCAPTest", grund?.NCAPTest);
-        SetParam(cmd, "@Koeretoejstand", grund?.Koeretoejstand);
-        SetParam(cmd, "@TraekkendeAksler", grund?.TraekkendeAksler);
-        SetParam(cmd, "@EgnetTilTaxi", grund?.EgnetTilTaxi);
-        SetParam(cmd, "@KoereklarVaegtMaksimum", grund?.KoereklarVaegtMaksimum);
-        SetParam(cmd, "@KoereklarVaegtMinimum", grund?.KoereklarVaegtMinimum);
-        SetParam(cmd, "@MaksimumHastighed", grund?.MaksimumHastighed);
-        SetParam(cmd, "@ModelAar", grund?.ModelAar);
-        SetParam(cmd, "@OevrigtUdstyr", grund?.OevrigtUdstyr);
-        SetParam(cmd, "@PaahaengVognTotalVaegt", grund?.PaahaengVognTotalVaegt);
-        SetParam(cmd, "@PassagerAntal", grund?.PassagerAntal);
-        SetParam(cmd, "@SaettevognTilladtAkselTryk", grund?.SaettevognTilladtAkselTryk);
-        SetParam(cmd, "@SiddepladserMaksimum", grund?.SiddepladserMaksimum);
-        SetParam(cmd, "@SiddepladserMinimum", grund?.SiddepladserMinimum);
-        SetParam(cmd, "@SkammelBelastning", grund?.SkammelBelastning);
-        SetParam(cmd, "@SkatteAkselAntal", grund?.SkatteAkselAntal);
-        SetParam(cmd, "@SkatteAkselTryk", grund?.SkatteAkselTryk);
-        SetParam(cmd, "@SporviddenBagest", grund?.SporviddenBagest);
-        SetParam(cmd, "@SporviddenForrest", grund?.SporviddenForrest);
-        SetParam(cmd, "@StaapladserMinimum", grund?.StaapladserMinimum);
-        SetParam(cmd, "@VVaerdiLuft", grund?.VVaerdiLuft);
-        SetParam(cmd, "@VVaerdiMekanisk", grund?.VVaerdiMekanisk);
-        SetParam(cmd, "@VeteranKoeretoejOriginal", grund?.VeteranKoeretoejOriginal);
-        SetParam(cmd, "@VogntogVaegt", grund?.VogntogVaegt);
-        SetParam(cmd, "@FaelgDaek", grund?.FaelgDaek);
-        SetParam(cmd, "@Fabrikant", grund?.Fabrikant);
-        SetParam(cmd, "@Er30PctVarevogn", grund?.Er30PctVarevogn);
-        SetParam(cmd, "@MaerkeNummer", betegnelse?.MaerkeTypeNummer);
-        SetParam(cmd, "@MaerkeNavn", betegnelse?.MaerkeTypeNavn);
-        SetParam(cmd, "@ModelNummer", betegnelse?.Model?.Nummer);
-        SetParam(cmd, "@ModelNavn", betegnelse?.Model?.Navn);
-        SetParam(cmd, "@VariantNummer", betegnelse?.Variant?.Nummer);
-        SetParam(cmd, "@VariantNavn", betegnelse?.Variant?.Navn);
-        SetParam(cmd, "@TypeNummer", betegnelse?.Type?.Nummer);
-        SetParam(cmd, "@TypeNavn", betegnelse?.Type?.Navn);
-        SetParam(cmd, "@FarveNummer", farve?.Nummer);
-        SetParam(cmd, "@FarveNavn", farve?.Navn);
-        SetParam(cmd, "@KarrosseriNavn", karrosseri?.Navn);
-        SetParam(cmd, "@NormNummer", norm?.Nummer);
-        SetParam(cmd, "@NormNavn", norm?.Navn);
-        SetParam(cmd, "@MiljoeEmissionCO", miljoe?.EmissionCO);
-        SetParam(cmd, "@MiljoeEmissionHCPlusNOX", miljoe?.EmissionHCPlusNOX);
-        SetParam(cmd, "@MiljoeEmissionNOX", miljoe?.EmissionNOX);
-        SetParam(cmd, "@MiljoeNyttelastvaerdi", miljoe?.Nyttelastvaerdi);
-        SetParam(cmd, "@MiljoePartikelFilter", miljoe?.PartikelFilter);
-        SetParam(cmd, "@MiljoePartikler", miljoe?.Partikler);
-        SetParam(cmd, "@MiljoeRoegtaethed", miljoe?.Roegtaethed);
-        SetParam(cmd, "@MiljoeRoegtaethedOmdrejningstal", miljoe?.RoegtaethedOmdrejningstal);
-        SetParam(cmd, "@MiljoeTungtNulEmissionKoeretoej", miljoe?.TungtNulEmissionKoeretoej);
-        SetParam(cmd, "@MotorCylinderAntal", motor?.CylinderAntal);
-        SetParam(cmd, "@MotorSlagVolumen", motor?.SlagVolumen);
-        SetParam(cmd, "@MotorSlagVolumenIkkeTilgaengelig", motor?.SlagVolumenIkkeTilgaengelig);
-        SetParam(cmd, "@MotorStoersteEffekt", motor?.StoersteEffekt);
-        SetParam(cmd, "@MotorStoersteEffektIkkeTilgaengelig", motor?.StoersteEffektIkkeTilgaengelig);
-        SetParam(cmd, "@MotorKilometerstand", motor?.Kilometerstand);
-        SetParam(cmd, "@MotorKilometerstandDokumentation", motor?.KilometerstandDokumentation);
-        SetParam(cmd, "@MotorKilometerstandIkkeTilgaengelig", motor?.KilometerstandIkkeTilgaengelig);
-        SetParam(cmd, "@MotorInnovativTeknik", motor?.InnovativTeknik);
-        SetParam(cmd, "@MotorInnovativTeknikAntal", motor?.InnovativTeknikAntal);
-        SetParam(cmd, "@MotorKoerselStoej", motor?.KoerselStoej);
-        SetParam(cmd, "@MotorStandStoej", motor?.StandStoej);
-        SetParam(cmd, "@MotorStandStoejOmdrejningstal", motor?.StandStoejOmdrejningstal);
-        SetParam(cmd, "@MotorBraendselscelle", motor?.Braendselscelle);
-        SetParam(cmd, "@MotorMaerkning", motor?.Maerkning);
-        SetParam(cmd, "@SynSynsType", syn?.SynsType);
-        SetParam(cmd, "@SynSynsDato", syn?.SynsDato);
-        SetParam(cmd, "@SynSynsResultat", syn?.SynsResultat);
-        SetParam(cmd, "@SynStatus", syn?.SynStatus);
-        SetParam(cmd, "@SynStatusDato", syn?.SynStatusDato);
-        SetParam(cmd, "@RegistreringStatus", v.KoeretoejRegistreringStatus);
-        SetParam(cmd, "@RegistreringStatusDato", v.KoeretoejRegistreringStatusDato);
+        cmd.Set("@rowid", rowId);
+        cmd.Set("@KoeretoejIdent", v.KoeretoejIdent);
+        cmd.Set("@KoeretoejArtNummer", v.KoeretoejArtNummer);
+        cmd.Set("@KoeretoejArtNavn", v.KoeretoejArtNavn);
+        cmd.Set("@AnvendelseNummer", anvendelse?.Nummer);
+        cmd.Set("@AnvendelseNavn", anvendelse?.Navn);
+        cmd.Set("@LeasingGyldigFra", v.LeasingGyldigFra);
+        cmd.Set("@LeasingGyldigTil", v.LeasingGyldigTil);
+        cmd.Set("@RegistreringNummer", v.RegistreringNummerNummer);
+        cmd.Set("@RegistreringNummerRettighedGyldigFra", v.RegistreringNummerRettighedGyldigFra);
+        cmd.Set("@RegistreringNummerRettighedGyldigTil", v.RegistreringNummerRettighedGyldigTil);
+        cmd.Set("@RegistreringNummerUdloebDato", v.RegistreringNummerUdloebDato);
+        cmd.Set("@OprettetUdFra", grund?.OprettetUdFra);
+        cmd.Set("@Status", grund?.Status);
+        cmd.Set("@StatusDato", grund?.StatusDato);
+        cmd.Set("@FoersteRegistreringDato", grund?.FoersteRegistreringDato);
+        cmd.Set("@StelNummer", grund?.StelNummer);
+        cmd.Set("@StelNummerAnbringelse", grund?.StelNummerAnbringelse);
+        cmd.Set("@TotalVaegt", grund?.TotalVaegt);
+        cmd.Set("@EgenVaegt", grund?.EgenVaegt);
+        cmd.Set("@TekniskTotalVaegt", grund?.TekniskTotalVaegt);
+        cmd.Set("@AkselAntal", grund?.AkselAntal);
+        cmd.Set("@AkselAfstand", grund?.AkselAfstand);
+        cmd.Set("@StoersteAkselTryk", grund?.StoersteAkselTryk);
+        cmd.Set("@TilkoblingMulighed", grund?.TilkoblingMulighed);
+        cmd.Set("@TilkoblingsvaegtUdenBremser", grund?.TilkoblingsvaegtUdenBremser);
+        cmd.Set("@TilkoblingsvaegtMedBremser", grund?.TilkoblingsvaegtMedBremser);
+        cmd.Set("@TypeAnmeldelseNummer", grund?.TypeAnmeldelseNummer);
+        cmd.Set("@TypeGodkendelseNummer", grund?.TypeGodkendelseNummer);
+        cmd.Set("@TypegodkendtKategori", grund?.TypegodkendtKategori);
+        cmd.Set("@EUVariant", grund?.EUVariant);
+        cmd.Set("@EUVersion", grund?.EUVersion);
+        cmd.Set("@Kommentar", grund?.Kommentar);
+        cmd.Set("@AntalDoere", grund?.AntalDoere);
+        cmd.Set("@AntalGear", grund?.AntalGear);
+        cmd.Set("@Trafikskade", grund?.Trafikskade);
+        cmd.Set("@NCAPTest", grund?.NCAPTest);
+        cmd.Set("@Koeretoejstand", grund?.Koeretoejstand);
+        cmd.Set("@TraekkendeAksler", grund?.TraekkendeAksler);
+        cmd.Set("@EgnetTilTaxi", grund?.EgnetTilTaxi);
+        cmd.Set("@KoereklarVaegtMaksimum", grund?.KoereklarVaegtMaksimum);
+        cmd.Set("@KoereklarVaegtMinimum", grund?.KoereklarVaegtMinimum);
+        cmd.Set("@MaksimumHastighed", grund?.MaksimumHastighed);
+        cmd.Set("@ModelAar", grund?.ModelAar);
+        cmd.Set("@OevrigtUdstyr", grund?.OevrigtUdstyr);
+        cmd.Set("@PaahaengVognTotalVaegt", grund?.PaahaengVognTotalVaegt);
+        cmd.Set("@PassagerAntal", grund?.PassagerAntal);
+        cmd.Set("@SaettevognTilladtAkselTryk", grund?.SaettevognTilladtAkselTryk);
+        cmd.Set("@SiddepladserMaksimum", grund?.SiddepladserMaksimum);
+        cmd.Set("@SiddepladserMinimum", grund?.SiddepladserMinimum);
+        cmd.Set("@SkammelBelastning", grund?.SkammelBelastning);
+        cmd.Set("@SkatteAkselAntal", grund?.SkatteAkselAntal);
+        cmd.Set("@SkatteAkselTryk", grund?.SkatteAkselTryk);
+        cmd.Set("@SporviddenBagest", grund?.SporviddenBagest);
+        cmd.Set("@SporviddenForrest", grund?.SporviddenForrest);
+        cmd.Set("@StaapladserMinimum", grund?.StaapladserMinimum);
+        cmd.Set("@VVaerdiLuft", grund?.VVaerdiLuft);
+        cmd.Set("@VVaerdiMekanisk", grund?.VVaerdiMekanisk);
+        cmd.Set("@VeteranKoeretoejOriginal", grund?.VeteranKoeretoejOriginal);
+        cmd.Set("@VogntogVaegt", grund?.VogntogVaegt);
+        cmd.Set("@FaelgDaek", grund?.FaelgDaek);
+        cmd.Set("@Fabrikant", grund?.Fabrikant);
+        cmd.Set("@Er30PctVarevogn", grund?.Er30PctVarevogn);
+        cmd.Set("@MaerkeNummer", betegnelse?.MaerkeTypeNummer);
+        cmd.Set("@MaerkeNavn", betegnelse?.MaerkeTypeNavn);
+        cmd.Set("@ModelNummer", betegnelse?.Model?.Nummer);
+        cmd.Set("@ModelNavn", betegnelse?.Model?.Navn);
+        cmd.Set("@VariantNummer", betegnelse?.Variant?.Nummer);
+        cmd.Set("@VariantNavn", betegnelse?.Variant?.Navn);
+        cmd.Set("@TypeNummer", betegnelse?.Type?.Nummer);
+        cmd.Set("@TypeNavn", betegnelse?.Type?.Navn);
+        cmd.Set("@FarveNummer", farve?.Nummer);
+        cmd.Set("@FarveNavn", farve?.Navn);
+        cmd.Set("@KarrosseriNavn", karrosseri?.Navn);
+        cmd.Set("@NormNummer", norm?.Nummer);
+        cmd.Set("@NormNavn", norm?.Navn);
+        cmd.Set("@MiljoeEmissionCO", miljoe?.EmissionCO);
+        cmd.Set("@MiljoeEmissionHCPlusNOX", miljoe?.EmissionHCPlusNOX);
+        cmd.Set("@MiljoeEmissionNOX", miljoe?.EmissionNOX);
+        cmd.Set("@MiljoeNyttelastvaerdi", miljoe?.Nyttelastvaerdi);
+        cmd.Set("@MiljoePartikelFilter", miljoe?.PartikelFilter);
+        cmd.Set("@MiljoePartikler", miljoe?.Partikler);
+        cmd.Set("@MiljoeRoegtaethed", miljoe?.Roegtaethed);
+        cmd.Set("@MiljoeRoegtaethedOmdrejningstal", miljoe?.RoegtaethedOmdrejningstal);
+        cmd.Set("@MiljoeTungtNulEmissionKoeretoej", miljoe?.TungtNulEmissionKoeretoej);
+        cmd.Set("@MotorCylinderAntal", motor?.CylinderAntal);
+        cmd.Set("@MotorSlagVolumen", motor?.SlagVolumen);
+        cmd.Set("@MotorSlagVolumenIkkeTilgaengelig", motor?.SlagVolumenIkkeTilgaengelig);
+        cmd.Set("@MotorStoersteEffekt", motor?.StoersteEffekt);
+        cmd.Set("@MotorStoersteEffektIkkeTilgaengelig", motor?.StoersteEffektIkkeTilgaengelig);
+        cmd.Set("@MotorKilometerstand", motor?.Kilometerstand);
+        cmd.Set("@MotorKilometerstandDokumentation", motor?.KilometerstandDokumentation);
+        cmd.Set("@MotorKilometerstandIkkeTilgaengelig", motor?.KilometerstandIkkeTilgaengelig);
+        cmd.Set("@MotorInnovativTeknik", motor?.InnovativTeknik);
+        cmd.Set("@MotorInnovativTeknikAntal", motor?.InnovativTeknikAntal);
+        cmd.Set("@MotorKoerselStoej", motor?.KoerselStoej);
+        cmd.Set("@MotorStandStoej", motor?.StandStoej);
+        cmd.Set("@MotorStandStoejOmdrejningstal", motor?.StandStoejOmdrejningstal);
+        cmd.Set("@MotorBraendselscelle", motor?.Braendselscelle);
+        cmd.Set("@MotorMaerkning", motor?.Maerkning);
+        cmd.Set("@SynSynsType", syn?.SynsType);
+        cmd.Set("@SynSynsDato", syn?.SynsDato);
+        cmd.Set("@SynSynsResultat", syn?.SynsResultat);
+        cmd.Set("@SynStatus", syn?.SynStatus);
+        cmd.Set("@SynStatusDato", syn?.SynStatusDato);
+        cmd.Set("@RegistreringStatus", v.KoeretoejRegistreringStatus);
+        cmd.Set("@RegistreringStatusDato", v.KoeretoejRegistreringStatusDato);
 
-        cmd.ExecuteNonQuery();
+        cmd.Execute();
     }
 
-    private void WriteAnvendelseList(StatistikXml v)
+    private void WriteAnvendelseList(StatistikXml v, long rowId)
     {
         var items = v.KoeretoejAnvendelseSamlingStruktur?.KoeretoejAnvendelseSamling;
         if (items is null)
@@ -294,14 +321,15 @@ internal sealed class VehicleBatchWriter : IDisposable
             if (s is null)
                 continue;
 
-            SetParam(_insertAnvendelse, "@KoeretoejIdent", v.KoeretoejIdent);
-            SetParam(_insertAnvendelse, "@AnvendelseNummer", s.Nummer);
-            SetParam(_insertAnvendelse, "@AnvendelseNavn", s.Navn);
-            _insertAnvendelse.ExecuteNonQuery();
+            _insertAnvendelse.Set("@KoeretoejIdent", v.KoeretoejIdent);
+            _insertAnvendelse.Set("@AnvendelseNummer", s.Nummer);
+            _insertAnvendelse.Set("@AnvendelseNavn", s.Navn);
+            _insertAnvendelse.Set(ParentRowIdParameter, rowId);
+            _insertAnvendelse.Execute();
         }
     }
 
-    private void WriteSupplerendeKarrosseriList(StatistikXml v)
+    private void WriteSupplerendeKarrosseriList(StatistikXml v, long rowId)
     {
         var items = v.KoeretoejOplysningGrundStruktur?.KoeretoejSupplerendeKarrosseriSamlingStruktur?.KoeretoejSupplerendeKarrosseriSamling;
         if (items is null)
@@ -313,14 +341,15 @@ internal sealed class VehicleBatchWriter : IDisposable
             if (t is null)
                 continue;
 
-            SetParam(_insertSupplerendeKarrosseri, "@KoeretoejIdent", v.KoeretoejIdent);
-            SetParam(_insertSupplerendeKarrosseri, "@TypeNummer", t.Nummer);
-            SetParam(_insertSupplerendeKarrosseri, "@TypeNavn", t.Navn);
-            _insertSupplerendeKarrosseri.ExecuteNonQuery();
+            _insertSupplerendeKarrosseri.Set("@KoeretoejIdent", v.KoeretoejIdent);
+            _insertSupplerendeKarrosseri.Set("@TypeNummer", t.Nummer);
+            _insertSupplerendeKarrosseri.Set("@TypeNavn", t.Navn);
+            _insertSupplerendeKarrosseri.Set(ParentRowIdParameter, rowId);
+            _insertSupplerendeKarrosseri.Execute();
         }
     }
 
-    private void WriteDrivmiddelList(StatistikXml v)
+    private void WriteDrivmiddelList(StatistikXml v, long rowId)
     {
         var items = v.KoeretoejOplysningGrundStruktur?.KoeretoejMotorStruktur?.KoeretoejDrivmiddelSamlingStruktur?.KoeretoejDrivmiddelSamling;
         if (items is null)
@@ -332,20 +361,21 @@ internal sealed class VehicleBatchWriter : IDisposable
             if (d is null)
                 continue;
 
-            SetParam(_insertDrivmiddel, "@KoeretoejIdent", v.KoeretoejIdent);
-            SetParam(_insertDrivmiddel, "@DrivkraftTypeNummer", d.DrivkraftTypeStruktur?.Nummer);
-            SetParam(_insertDrivmiddel, "@DrivkraftTypeNavn", d.DrivkraftTypeStruktur?.Navn);
-            SetParam(_insertDrivmiddel, "@KmPerLiter", d.KoeretoejBraendstofStruktur?.KmPerLiter);
-            SetParam(_insertDrivmiddel, "@CO2Udslip", d.KoeretoejBraendstofStruktur?.CO2Udslip);
-            SetParam(_insertDrivmiddel, "@ElektriskForbrug", d.KoeretoejElforbrugStruktur?.ElektriskForbrug);
-            SetParam(_insertDrivmiddel, "@MaaleNormNummer", d.MaaleNormStruktur?.Nummer);
-            SetParam(_insertDrivmiddel, "@MaaleNormNavn", d.MaaleNormStruktur?.Navn);
-            SetParam(_insertDrivmiddel, "@ErPrimaer", d.DrivmiddelPrimaer);
-            _insertDrivmiddel.ExecuteNonQuery();
+            _insertDrivmiddel.Set("@KoeretoejIdent", v.KoeretoejIdent);
+            _insertDrivmiddel.Set("@DrivkraftTypeNummer", d.DrivkraftTypeStruktur?.Nummer);
+            _insertDrivmiddel.Set("@DrivkraftTypeNavn", d.DrivkraftTypeStruktur?.Navn);
+            _insertDrivmiddel.Set("@KmPerLiter", d.KoeretoejBraendstofStruktur?.KmPerLiter);
+            _insertDrivmiddel.Set("@CO2Udslip", d.KoeretoejBraendstofStruktur?.CO2Udslip);
+            _insertDrivmiddel.Set("@ElektriskForbrug", d.KoeretoejElforbrugStruktur?.ElektriskForbrug);
+            _insertDrivmiddel.Set("@MaaleNormNummer", d.MaaleNormStruktur?.Nummer);
+            _insertDrivmiddel.Set("@MaaleNormNavn", d.MaaleNormStruktur?.Navn);
+            _insertDrivmiddel.Set("@ErPrimaer", d.DrivmiddelPrimaer);
+            _insertDrivmiddel.Set(ParentRowIdParameter, rowId);
+            _insertDrivmiddel.Execute();
         }
     }
 
-    private void WriteUdstyrList(StatistikXml v)
+    private void WriteUdstyrList(StatistikXml v, long rowId)
     {
         var items = v.KoeretoejOplysningGrundStruktur?.KoeretoejUdstyrSamlingStruktur?.KoeretoejUdstyrSamling;
         if (items is null)
@@ -357,18 +387,19 @@ internal sealed class VehicleBatchWriter : IDisposable
             if (u is null)
                 continue;
 
-            SetParam(_insertUdstyr, "@KoeretoejIdent", v.KoeretoejIdent);
-            SetParam(_insertUdstyr, "@UdstyrTypeNummer", u.TypeStruktur?.Nummer);
-            SetParam(_insertUdstyr, "@UdstyrTypeNavn", u.TypeStruktur?.Navn);
-            SetParam(_insertUdstyr, "@Antal", u.Antal);
-            SetParam(_insertUdstyr, "@VisesVedSyn", u.TypeStruktur?.VisesVedSyn);
-            SetParam(_insertUdstyr, "@VisesVedForespoergsel", u.TypeStruktur?.VisesVedForespoergsel);
-            SetParam(_insertUdstyr, "@VisesVedStandardOprettelse", u.TypeStruktur?.VisesVedStandardOprettelse);
-            _insertUdstyr.ExecuteNonQuery();
+            _insertUdstyr.Set("@KoeretoejIdent", v.KoeretoejIdent);
+            _insertUdstyr.Set("@UdstyrTypeNummer", u.TypeStruktur?.Nummer);
+            _insertUdstyr.Set("@UdstyrTypeNavn", u.TypeStruktur?.Navn);
+            _insertUdstyr.Set("@Antal", u.Antal);
+            _insertUdstyr.Set("@VisesVedSyn", u.TypeStruktur?.VisesVedSyn);
+            _insertUdstyr.Set("@VisesVedForespoergsel", u.TypeStruktur?.VisesVedForespoergsel);
+            _insertUdstyr.Set("@VisesVedStandardOprettelse", u.TypeStruktur?.VisesVedStandardOprettelse);
+            _insertUdstyr.Set(ParentRowIdParameter, rowId);
+            _insertUdstyr.Execute();
         }
     }
 
-    private void WriteBlokeringAarsagList(StatistikXml v)
+    private void WriteBlokeringAarsagList(StatistikXml v, long rowId)
     {
         var items = v.KoeretoejOplysningGrundStruktur?.KoeretoejBlokeringAarsagListeStruktur?.KoeretoejBlokeringAarsagListe?.KoeretoejBlokeringAarsag;
         if (items is null)
@@ -376,14 +407,15 @@ internal sealed class VehicleBatchWriter : IDisposable
 
         foreach (var a in items)
         {
-            SetParam(_insertBlokeringAarsag, "@KoeretoejIdent", v.KoeretoejIdent);
-            SetParam(_insertBlokeringAarsag, "@TypeNummer", a.TypeNummer);
-            SetParam(_insertBlokeringAarsag, "@TypeNavn", a.TypeNavn);
-            _insertBlokeringAarsag.ExecuteNonQuery();
+            _insertBlokeringAarsag.Set("@KoeretoejIdent", v.KoeretoejIdent);
+            _insertBlokeringAarsag.Set("@TypeNummer", a.TypeNummer);
+            _insertBlokeringAarsag.Set("@TypeNavn", a.TypeNavn);
+            _insertBlokeringAarsag.Set(ParentRowIdParameter, rowId);
+            _insertBlokeringAarsag.Execute();
         }
     }
 
-    private void WriteTilladelseList(StatistikXml v)
+    private void WriteTilladelseList(StatistikXml v, long rowId)
     {
         var items = v.TilladelseSamling?.Tilladelse;
         if (items is null)
@@ -397,19 +429,31 @@ internal sealed class VehicleBatchWriter : IDisposable
 
             var reference = t.TypeDetaljeValg?.VariabelKombination?.KoeretoejGenerelIdentifikatorStruktur?.Valg?.KoeretoejIdent;
 
-            SetParam(_insertTilladelse, "@KoeretoejIdent", v.KoeretoejIdent);
-            SetParam(_insertTilladelse, "@GyldigFra", t.GyldigFra);
-            SetParam(_insertTilladelse, "@Kommentar", t.Kommentar);
-            SetParam(_insertTilladelse, "@TypeNummer", t.TypeStruktur?.Nummer);
-            SetParam(_insertTilladelse, "@TypeNavn", t.TypeStruktur?.Navn);
-            SetParam(_insertTilladelse, "@DetaljeReferenceKoeretoejIdent", reference);
-            _insertTilladelse.ExecuteNonQuery();
+            _insertTilladelse.Set("@KoeretoejIdent", v.KoeretoejIdent);
+            _insertTilladelse.Set("@GyldigFra", t.GyldigFra);
+            _insertTilladelse.Set("@Kommentar", t.Kommentar);
+            _insertTilladelse.Set("@TypeNummer", t.TypeStruktur?.Nummer);
+            _insertTilladelse.Set("@TypeNavn", t.TypeStruktur?.Navn);
+            _insertTilladelse.Set("@DetaljeReferenceKoeretoejIdent", reference);
+            _insertTilladelse.Set(ParentRowIdParameter, rowId);
+            _insertTilladelse.Execute();
         }
     }
 
     public void Dispose()
     {
-        _transaction?.Dispose();
+        // Still open only when the import failed. The half-built file is deleted then, so a failing rollback (with
+        // journal_mode=OFF, SQLite may already have abandoned the transaction) must not hide the original error.
+        try
+        {
+            _transaction?.Dispose();
+        }
+        catch (SqliteException)
+        {
+        }
+
+        _findKoeretoej.Dispose();
+        _deleteKoeretoej.Dispose();
         _insertKoeretoej.Dispose();
         _insertAnvendelse.Dispose();
         _insertSupplerendeKarrosseri.Dispose();
@@ -417,12 +461,5 @@ internal sealed class VehicleBatchWriter : IDisposable
         _insertUdstyr.Dispose();
         _insertBlokeringAarsag.Dispose();
         _insertTilladelse.Dispose();
-        _deleteKoeretoej.Dispose();
-        _deleteAnvendelse.Dispose();
-        _deleteSupplerendeKarrosseri.Dispose();
-        _deleteDrivmiddel.Dispose();
-        _deleteUdstyr.Dispose();
-        _deleteBlokeringAarsag.Dispose();
-        _deleteTilladelse.Dispose();
     }
 }
