@@ -1,7 +1,7 @@
 services:
   dmr-api:
     build:
-      context: .
+      context: ./api
       dockerfile: Dockerfile
     image: dmr-api:latest
     restart: unless-stopped
@@ -12,6 +12,6 @@ services:
     volumes:
       # Persist the SQLite databases (identity.db + the ingested DMR dataset
       # files) across container recreations/upgrades.
-      - ./app_dbs:/app/app_dbs
+      - ./api/app_dbs:/app/app_dbs
       # Persist the FTP raw export, downloads, and scratch directories.
-      - ./app_files:/app/app_files
+      - ./api/app_files:/app/app_files

@@ -4,6 +4,9 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- The project file is named api.csproj (so the assembly is api.dll), but all code lives in the DMR.*
+         namespaces — keep the root namespace pinned so new files/migrations scaffold into DMR.* too. -->
+    <RootNamespace>DMR</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
@@ -23,15 +26,6 @@
     <PackageReference Include="Serilog.AspNetCore" Version="10.0.0" />
     <PackageReference Include="Serilog.Sinks.SQLite" Version="7.0.0" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="10.2.3" />
-  </ItemGroup>
-
-  <!-- dmr.tests is its own project nested under this directory — exclude it from this project's
-       implicit **/*.cs glob so its files aren't compiled twice (once here, once in DMR.Tests.csproj). -->
-  <ItemGroup>
-    <Compile Remove="dmr.tests/**" />
-    <Content Remove="dmr.tests/**" />
-    <EmbeddedResource Remove="dmr.tests/**" />
-    <None Remove="dmr.tests/**" />
   </ItemGroup>
 
 </Project>

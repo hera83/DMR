@@ -6,7 +6,7 @@ data drops, see `app_files/raws/`) down to local disk so the rest of the app can
 ## Library
 
 Uses [FluentFTP](https://github.com/robinrodricks/FluentFTP) (`FluentFTP.AsyncFtpClient`) — free, MIT-licensed,
-actively maintained, no license risk. Installed via `dotnet add package FluentFTP` (see `DMR.csproj`).
+actively maintained, no license risk. Installed via `dotnet add package FluentFTP` (see `api.csproj`).
 Avoid `System.Net.FtpWebRequest` — it's obsolete in .NET.
 
 ## Files

@@ -16,4 +16,4 @@ app_files/
 
 *.md
 LICENSE.txt
-DMR.http
+api.http

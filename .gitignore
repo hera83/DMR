@@ -16,9 +16,9 @@ appsettings.Development.json
 
 # Runtime data — SQLite databases and FTP downloads/raws/scratch files.
 # Created automatically (locally by the app, in Docker by entrypoint.sh) if missing.
-app_dbs/**
-app_files/downloads/**
-app_files/temp/**
+api/app_dbs/**
+api/app_files/downloads/**
+api/app_files/temp/**
 
 
 CLAUDE.md

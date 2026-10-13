@@ -34,6 +34,7 @@ the same flags every time — the defaults `dotnet ef` infers on this project ha
 wrong folder before:
 
 ```
+# run from the api/ folder
 dotnet ef migrations add <Name> --context AppIdentityDbContext --output-dir data/migrations --namespace DMR.Data.Migrations
 ```
 

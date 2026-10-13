@@ -18,16 +18,25 @@ A couple of directories hint at the intended purpose but currently hold no appli
 Treat these as forward-looking context, not as established architecture — build structure as the actual
 implementation emerges rather than assuming a shape for these folders.
 
+## Solution layout
+
+The repo root holds the `DMR.slnx` solution plus solution-wide files (`README.md`, `LICENSE.txt`,
+`docker-compose.yml`, `.env.example`, `.gitignore`, `.vscode/`, `.docs/`). The Web API itself is the
+`api/api.csproj` project in `api/` — its assembly is `api.dll`, but `RootNamespace` is pinned to `DMR`, so all
+code stays in `DMR.*` namespaces. All project-relative paths below (`Program.cs`, `controllers/`, `services/`,
+`data/`, …) are relative to `api/`. New projects (e.g. a test project) go in their own folder next to `api/` and
+are added to `DMR.slnx`.
+
 ## Commands
 
-- Restore & build: `dotnet build`
-- Run (Development profile, Swagger UI enabled): `dotnet run` — serves on `http://localhost:5135` (see
-  `properties/launchSettings.json`; the `https` profile also serves `https://localhost:7140`)
+- Restore & build (from the repo root): `dotnet build`
+- Run (Development profile, Swagger UI enabled): `dotnet run --project api` — serves on `http://localhost:5135`
+  (see `api/properties/launchSettings.json`; the `https` profile also serves `https://localhost:7140`)
 - Swagger/OpenAPI UI is only wired up when `ASPNETCORE_ENVIRONMENT=Development` (see `Program.cs`)
-- Try the sample endpoint with the checked-in request file: `DMR.http` (`GET /weatherforecast/`), runnable via
+- Try the sample endpoint with the checked-in request file: `api/api.http` (`GET /weatherforecast/`), runnable via
   the HTTP file support in VS Code/Rider/Visual Studio
-- There is no test project yet; add one (e.g. `dotnet new xunit`) before writing tests, and reference it from a
-  solution file if one is added
+- There is no test project yet; add one (e.g. `dotnet new xunit -o api.tests`) next to `api/`, then
+  `dotnet sln DMR.slnx add api.tests` and give it a `<ProjectReference Include="../api/api.csproj" />`
 
 ## Architecture
 

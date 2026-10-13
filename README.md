@@ -12,7 +12,7 @@ so lookups are served from disk instead of hitting the register on every request
 - **Vehicle lookup** by Danish registration number (`GET /Dmr/GetVehicleAsync/{registreringNummer}`).
 - **Automatic ingest**, four times a day (00:00 / 06:00 / 12:00 / 18:00 local time): list the FTP export →
   skip if unchanged → download → unpack → convert to SQLite → register as the active dataset → prune old
-  datasets. See [bgServices/DmrWorker.cs](bgServices/DmrWorker.cs).
+  datasets. See [api/bgServices/DmrWorker.cs](api/bgServices/DmrWorker.cs).
 - **API-key authentication** on every endpoint by default, with a separate Admin-only master key for managing
   keys (`/Key/*`: create, list, revoke, roll over).
 - **Swagger UI** at `/swagger` (a bare `GET /` redirects there).
@@ -27,12 +27,15 @@ so lookups are served from disk instead of hitting the register on every request
 ## Project layout
 
 ```
-controllers/    [ApiController] endpoints (DmrController, KeyController)
-services/       one folder per integration/business service (ftp, dmr, identity) — see services/<name>/docs
-data/           shared EF Core DbContext, migrations, seeds, models — see data/README.md
-bgServices/     hosted background services (DmrWorker — the scheduled ingest)
-app_dbs/        SQLite database files (gitignored data, created at runtime)
-app_files/      FTP downloads/raws/scratch directories (gitignored data, created at runtime)
+DMR.slnx              solution file (references api/api.csproj)
+docker-compose.yml    Docker deployment (builds the api/ project)
+api/                  the ASP.NET Core Web API project (api.csproj, root namespace DMR)
+  controllers/        [ApiController] endpoints (DmrController, KeyController)
+  services/           one folder per integration/business service (ftp, dmr, identity) — see services/<name>/docs
+  data/               shared EF Core DbContext, migrations, seeds, models — see data/docs/README.md
+  bgServices/         hosted background services (DmrWorker — the scheduled ingest)
+  app_dbs/            SQLite database files (gitignored data, created at runtime)
+  app_files/          FTP downloads/raws/scratch directories (gitignored data, created at runtime)
 ```
 
 ## Getting started (local development)
@@ -44,8 +47,8 @@ app_files/      FTP downloads/raws/scratch directories (gitignored data, created
 
 ### Configure
 
-`appsettings.json` ships with empty placeholders for `Identity` and `Ftp`. For local development, create
-`appsettings.Development.json` (already gitignored, so it never gets committed) with the same shape and fill
+`api/appsettings.json` ships with empty placeholders for `Identity` and `Ftp`. For local development, create
+`api/appsettings.Development.json` (already gitignored, so it never gets committed) with the same shape and fill
 in real values:
 
 ```json
@@ -69,14 +72,14 @@ in real values:
 
 ```bash
 dotnet build
-dotnet run
+dotnet run --project api
 ```
 
-The API listens on `http://localhost:5135` (see `properties/launchSettings.json`) with Swagger UI at
+The API listens on `http://localhost:5135` (see `api/properties/launchSettings.json`) with Swagger UI at
 `http://localhost:5135/swagger`. On startup it applies pending EF Core migrations and seeds the fixed
-Admin/ApiKeyHolder roles into `app_dbs/identity.db`.
+Admin/ApiKeyHolder roles into `api/app_dbs/identity.db`.
 
-Try the sample request in [DMR.http](DMR.http) directly from VS Code / Rider / Visual Studio.
+Try the sample request in [api/api.http](api/api.http) directly from VS Code / Rider / Visual Studio.
 
 ## Deploying with Docker
 
@@ -104,9 +107,9 @@ Try the sample request in [DMR.http](DMR.http) directly from VS Code / Rider / V
 3. The API is now available at `http://<server>:8080` (or whatever `PORT` you set in `.env`) — Swagger UI at
    `/swagger`.
 
-4. `app_dbs/` and `app_files/` are bind-mounted into the container, so the SQLite databases and ingested data
+4. `api/app_dbs/` and `api/app_files/` are bind-mounted into the container, so the SQLite databases and ingested data
    survive container rebuilds/upgrades. Neither needs to exist beforehand — on a fresh checkout the container
-   creates the full folder structure itself on startup (see `entrypoint.sh`).
+   creates the full folder structure itself on startup (see `api/entrypoint.sh`).
 
 > The container only serves plain HTTP. Put a reverse proxy (Caddy, Nginx, Traefik, …) in front of it on your
 > server to terminate TLS/HTTPS for a public deployment.

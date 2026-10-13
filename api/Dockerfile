@@ -4,11 +4,11 @@ WORKDIR /src
 
 # Restore first, layered separately so dependency restore is cached across
 # builds that only change application code.
-COPY DMR.csproj ./
-RUN dotnet restore DMR.csproj
+COPY api.csproj ./
+RUN dotnet restore api.csproj
 
 COPY . .
-RUN dotnet publish DMR.csproj -c Release -o /app/publish --no-restore
+RUN dotnet publish api.csproj -c Release -o /app/publish --no-restore
 
 # --- Runtime stage -----------------------------------------------------------
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime

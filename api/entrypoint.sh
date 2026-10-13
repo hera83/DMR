@@ -8,4 +8,4 @@ set -e
 # the one-off build-time mkdir. Cheap and idempotent (mkdir -p is a no-op once they exist).
 mkdir -p app_dbs app_files/downloads app_files/temp app_files/raws
 
-exec dotnet DMR.dll
+exec dotnet api.dll
