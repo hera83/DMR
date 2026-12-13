@@ -1,6 +1,6 @@
 # Køretøjer (DMR)
 
-`dmr_get_vehicle` slår et køretøj op på registreringsnummer, `dmr_get_by_id` henter et køretøj på dets faste id (`koeretoejIdent`), og `dmr_get_all` søger efter køretøjer med filtre og paging. Alle tre arbejder i det nyeste datasæt, og svaret har oplysninger om datasættet (`datasetSourceFileName`, `datasetSourceFileModifiedAt`, `datasetCreatedAt`). `dmr_get_vehicle` og `dmr_get_by_id` returnerer alle felter fra Motorstyrelsens eksport i `vehicle`. `dmr_get_all` returnerer én side i `items` med de felter, der skiller køretøjerne ad, plus `totalCount`, `page` og `pageSize`.
+`dmr_get_vehicle` slår et køretøj op på registreringsnummer, `dmr_get_by_id` henter et køretøj på dets faste id (`koeretoejIdent`), `dmr_get_all` søger efter køretøjer med filtre og paging, og `dmr_get_maerker` viser mærkerne med antal køretøjer. Alle fire arbejder i det nyeste datasæt, og svaret har oplysninger om datasættet (`datasetSourceFileName`, `datasetSourceFileModifiedAt`, `datasetCreatedAt`). `dmr_get_vehicle` og `dmr_get_by_id` returnerer alle felter fra Motorstyrelsens eksport i `vehicle`. `dmr_get_all` returnerer én side i `items` med de felter, der skiller køretøjerne ad, plus `totalCount`, `page` og `pageSize`.
 
 ## Felter
 Felterne er rå værdier fra eksporten. Tal er tal, flag er 1 (ja) eller 0 (nej), og datoer er tekst med tidszone (fx `2014-04-15+02:00` eller `2014-04-15T10:06:01.000+02:00`). Felter uden værdi (null) er udeladt i svaret og betyder "ikke oplyst". Tomme lister er med. Hvert felt har en beskrivelse i tool'ets outputSchema. De vigtigste:
@@ -44,6 +44,14 @@ Filtrene ligger i `request` og kombineres med AND. Mindst ét af de tre første 
 - **Æ, ø, å og andre tegn uden for a-z** skelner mellem store og små bogstaver i `maerkeNavn`, `modelNavn` og `koeretoejArtNavn`. Mærker og modeller står med store bogstaver i eksporten, arter med stort forbogstav (fx Påhængsvogn).
 - En søgning tager typisk under et sekund, også på store mærker.
 
+## Mærkelisten med `dmr_get_maerker`
+Mærkerne i det nyeste datasæt (ca. 6.000) med `vehicleCount` (alle køretøjer med mærket uanset status) og `registeredCount` (status Registreret). Sorteret med flest registrerede først, derefter flest i alt og navn. Filtrér med `maerkeNavn` (starter med, store og små bogstaver er ligegyldige for a-z), og sideinddel med `page` og `pageSize` (1-500, standard 100).
+
+- Brug den til at finde den præcise stavemåde, før du søger med `dmr_get_all`: eksporten har fx både `VOLKSWAGEN`, `Volkswagen/Knaus` og `MERCEDES BENZ` ved siden af `MERCEDES-BENZ`. Et kort præfiks (fx `merc`) viser alle varianterne.
+- Stavemåder, der kun adskiller sig ved store og små bogstaver, er samlet i én række, fordi `dmr_get_all` heller ikke skelner.
+- Den svarer også på "hvor mange køretøjer har mærket" uden en søgning. `dmr_get_all` med `maerkeNavn` tæller også mærker, der starter med samme tekst (fx `Volkswagen/Knaus` under `volkswagen`), så tallene kan afvige en smule.
+- Registrerede tæller status Registreret, også hvis nummeret er udløbet.
+
 ## Regler
 - `dmr_get_by_id` rammer altid det samme køretøj, også når det er afmeldt, og nummeret nu sidder på et andet. Brug den, når du har id'et fra et tidligere svar og skal hente det samme køretøj igen.
 - Et registreringsnummer kan have siddet på flere køretøjer, fx et gammelt afmeldt køretøj og det, der kører med nummeret i dag. `dmr_get_vehicle` returnerer altid ét køretøj: det aktive, dvs. `status` Registreret og et nummer, der ikke er udløbet (`registreringNummerUdloebDato` mangler eller er i dag eller senere, som på en ønskeplade). Er intet af køretøjerne aktivt, returneres det, der havde nummeret senest (nyeste `statusDato`). Se på `status` og `registreringNummerUdloebDato` for at vide, om køretøjet stadig kører med nummeret. Hele historikken får du med `dmr_get_all` og `registreringNummer`.
@@ -63,12 +71,17 @@ Filtrene ligger i `request` og kombineres med AND. Mindst ét af de tre første 
 Prompten `dmr_lookup_vehicle` gør det samme.
 
 ### Find køretøjer ud fra en beskrivelse
-1. Oversæt beskrivelsen til filtre: nummerplade → `registreringNummer`, VIN → `stelNummer`, ellers `maerkeNavn` og evt. `modelNavn`, `status`, `koeretoejArtNavn` og modelår.
-2. `dmr_get_all` med filtrene. Er `totalCount` stort, så giv antallet, og indsnævr frem for at hente alle sider.
-3. Vis listen med nummerplade, mærke, model, modelår, status og `koeretoejIdent`.
-4. `dmr_get_by_id` med `koeretoejIdent` for de køretøjer, brugeren vil se nærmere på.
+1. Nævnes et mærke, så find stavemåden med `dmr_get_maerker` og begyndelsen af navnet.
+2. Oversæt beskrivelsen til filtre: nummerplade → `registreringNummer`, VIN → `stelNummer`, ellers `maerkeNavn` og evt. `modelNavn`, `status`, `koeretoejArtNavn` og modelår.
+3. `dmr_get_all` med filtrene. Er `totalCount` stort, så giv antallet, og indsnævr frem for at hente alle sider.
+4. Vis listen med nummerplade, mærke, model, modelår, status og `koeretoejIdent`.
+5. `dmr_get_by_id` med `koeretoejIdent` for de køretøjer, brugeren vil se nærmere på.
 
 Prompten `dmr_find_vehicles` gør det samme.
+
+### Hvor mange køretøjer har et mærke?
+1. `dmr_get_maerker` med begyndelsen af mærket, fx `tesla`.
+2. Svar med `registeredCount` (indregistreret nu) og `vehicleCount` (i alt, også afmeldte og skrottede), og nævn varianterne, hvis der er flere.
 
 ### Se, hvilke køretøjer der har haft en nummerplade
 1. `dmr_get_all` med `registreringNummer`. Det aktive køretøj står først.
@@ -82,5 +95,7 @@ Prompten `dmr_find_vehicles` gør det samme.
 `dmr_get_vehicle` med `{ "registreringNummer": "AB12345" }` → `{ "datasetSourceFileModifiedAt": "2026-10-11T17:56:13Z", "vehicle": { "registreringNummer": "AB12345", "maerkeNavn": "…", "modelNavn": "…", "drivmidler": [ … ] } }`
 
 `dmr_get_by_id` med `{ "koeretoejIdent": "9000000004563433" }` → samme form med det køretøj, der har id'et.
+
+`dmr_get_maerker` med `{ "request": { "maerkeNavn": "tes", "pageSize": 3 } }` → `{ "items": [ { "maerkeNavn": "TESLA", "vehicleCount": 109303, "registeredCount": 100928 }, … ], "totalCount": 3, "page": 1, "pageSize": 3 }`
 
 `dmr_get_all` med `{ "request": { "maerkeNavn": "tesla", "modelNavn": "model 3", "status": "Registreret", "pageSize": 2 } }` → `{ "items": [ { "koeretoejIdent": "9000000004563433", "registreringNummer": "DN10440", "maerkeNavn": "TESLA", "modelNavn": "Model 3", "status": "Registreret", … }, … ], "totalCount": 41209, "page": 1, "pageSize": 2 }`

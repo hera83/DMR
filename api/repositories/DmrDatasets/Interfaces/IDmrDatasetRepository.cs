@@ -11,4 +11,5 @@ public interface IDmrDatasetRepository
     Task<VehicleLookupDto?> GetVehicleByRegistreringNummerAsync(string registreringNummer, CancellationToken cancellationToken = default);
     Task<VehicleLookupDto?> GetVehicleByKoeretoejIdentAsync(string koeretoejIdent, CancellationToken cancellationToken = default);
     Task<KoeretoejSearchResultDto?> SearchVehiclesAsync(SearchKoeretoejerDto search, CancellationToken cancellationToken = default);
+    Task<MaerkeSearchResultDto?> GetMaerkerAsync(SearchMaerkerDto search, CancellationToken cancellationToken = default);
 }

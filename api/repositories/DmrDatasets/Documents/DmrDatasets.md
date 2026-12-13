@@ -14,27 +14,28 @@
 |---|---|
 | `GetLatestAsync()` | Det nyeste datasæt (efter `CreatedAt`), eller `null` hvis intet er indlæst. "Det aktuelle datasæt" betyder altid dette. |
 | `ImportAsync(ImportDmrDatasetDto dto)` | Streamer XML'en direkte ud af zip'en ind i en ny datasæt-fil, flytter den på plads, registrerer rækken og sletter zip'en. Tager ~30-40 min på den fulde eksport (2-kerne laptop), så den må aldrig awaites i et HTTP-request. Returnerer datasættet + antal køretøjer, dublet-poster og sprungne poster. |
-| `EnsureIndexesAsync()` | Tilføjer søgeindekset (`IX_Koeretoej_Maerke`) til det nyeste datasæt, hvis filen er bygget, før indekset fandtes. Skifter filen til WAL, mens indekset bygges, så opslag kører videre, og tilbage til rollback-journal bagefter. `true`, hvis indekset blev bygget. Ellers en hurtig no-op (ét opslag i `sqlite_master`). Kaldes kun af `DmrIngestManager` (fra `DmrWorker`), aldrig fra et request: målt 1 min. 37 s på `dmr_2026-10-11.db`. |
+| `EnsureIndexesAsync()` | Tilføjer søgeindekset (`IX_Koeretoej_Maerke`) og mærkeoversigten (`MaerkeOversigt`) til det nyeste datasæt, hvis filen er bygget, før de fandtes. Skifter filen til WAL, mens de bygges, så opslag kører videre, og tilbage til rollback-journal bagefter. Mærkeoversigten oprettes og fyldes i én transaktion, så den aldrig ses tom. `true`, hvis noget blev bygget. Ellers en hurtig no-op (to opslag i `sqlite_master`). Kaldes kun af `DmrIngestManager` (fra `DmrWorker`), aldrig fra et request: målt 1 min. 37 s for indekset og 13 s for mærkeoversigten på `dmr_2026-10-11.db`. |
 | `PruneAsync(int keep)` | Beholder de `keep` nyeste datasæt og sletter resten: både række og fil. Returnerer antal slettede. |
 | `GetVehicleByKoeretoejIdentAsync(string koeretoejIdent)` | Henter ét køretøj på primærnøglen i det nyeste datasæt, inkl. underlister. `null` hvis intet datasæt findes, eller id'et ikke findes. Ét opslag i primærnøglens indeks + seks små forespørgsler. |
 | `SearchVehiclesAsync(SearchKoeretoejerDto search)` | Søger i det nyeste datasæt med filtre (AND) og paging (`PageSize` 1-100) og returnerer én side `KoeretoejListItemDto` (de kolonner, der skiller køretøjer ad) + `TotalCount`. Mindst ét af `RegistreringNummer`, `StelNummer` og `MaerkeNavn` skal være sat, ellers `ArgumentException` (kalderen validerer først). `null` hvis intet datasæt findes. Se Søgning. |
+| `GetMaerkerAsync(SearchMaerkerDto search)` | Mærkeoversigten for det nyeste datasæt: én `MaerkeDto` pr. mærke (navn, antal i alt, antal med status Registreret), flest registrerede først, derefter flest i alt og navn. Valgfrit præfiks på navnet (som mærkefilteret i `SearchVehiclesAsync`) og paging (`PageSize` 1-500). `null` hvis intet datasæt findes. Læser tabellen `MaerkeOversigt` (~6.000 rækker, 0,01-0,04 s). Mangler den, beregnes den i forespørgslen (~10-14 s). Se Mærkeoversigten. |
 | `GetVehicleByRegistreringNummerAsync(string registreringNummer)` | Slår et køretøj op (case-insensitivt) i det nyeste datasæt, inkl. underlister. Har nummeret siddet på flere køretøjer, vælges det aktive (se Samme nummer på flere køretøjer). `null` hvis intet datasæt findes, eller nummeret ikke findes. Hurtig: ét indekseret opslag + seks små forespørgsler. |
 
 ## Filer
-- `DmrDatasetRepository.cs`: tabellen, stier, `ImportAsync` og oprydning. `DmrDatasetRepository.Import.cs`: XML→SQLite. `DmrDatasetRepository.Indexes.cs`: `EnsureIndexesAsync`. `DmrDatasetRepository.Vehicles.cs`: opslag. Begge opslag går gennem `LookupVehicleAsync`, som åbner det nyeste datasæt (`OpenDatasetForReadAsync`) og læser de seks underlister. `DmrDatasetRepository.Search.cs`: `SearchVehiclesAsync`.
+- `DmrDatasetRepository.cs`: tabellen, stier, `ImportAsync` og oprydning. `DmrDatasetRepository.Import.cs`: XML→SQLite. `DmrDatasetRepository.Indexes.cs`: `EnsureIndexesAsync`. `DmrDatasetRepository.Vehicles.cs`: opslag. Begge opslag går gennem `LookupVehicleAsync`, som åbner det nyeste datasæt (`OpenDatasetForReadAsync`) og læser de seks underlister. `DmrDatasetRepository.Search.cs`: `SearchVehiclesAsync`. `DmrDatasetRepository.Maerker.cs`: `GetMaerkerAsync`.
 - `DmrDatasetSchema.cs`: kolonnelisterne, der styrer både `CREATE TABLE` og `INSERT`, så de aldrig kan drive fra hinanden, samt tabeller og indekser.
 - `VehicleBatchWriter.cs`: skriver køretøjerne, afgør dubletter og samler mange køretøjer pr. transaktion.
 - `PreparedInsert.cs`: én forberedt `INSERT` på SQLite-handlet med værdier bundet efter position.
 - `Crc32VerifyingStream.cs`: tjekker zip-entry'ens CRC-32 og længde, når XML'en er læst til ende.
-- `Mappers/KoeretoejMapper.cs`: `SqliteDataReader` → `Koeretoej*Dto`. `Mappers/DmrDatasetMapper.cs`: EF-mapper til `DmrDatasets`.
+- `Mappers/KoeretoejMapper.cs`: `SqliteDataReader` → `Koeretoej*Dto`. `Mappers/MaerkeMapper.cs`: `SqliteDataReader` → `MaerkeDto`. `Mappers/DmrDatasetMapper.cs`: EF-mapper til `DmrDatasets`.
 - `Dtos/Xml/`: ~40 klasser, der spejler eksportens XML 1:1 til `XmlSerializer`. Alle bruger namespacet i `DmrXmlNamespace.Value`.
 
 ## Datasæt-filen
 - Navnet dateres efter **XML-entry'ens egen last-write-tid** i zip'en, ikke importdagen. En sen eller gentaget import får derfor samme navn som de data, den indeholder.
 - Filen bygges altid fra bunden under navnet `<fil>.building` og flyttes på plads, når den er færdig. Det aktuelle datasæt svarer derfor på opslag under hele importen, også når samme dags fil genopbygges, og en halvfærdig fil har aldrig et datasæts navn. Peger en ældre række på samme filnavn, så erstattes den i samme `SaveChanges` som den nye række (unikt indeks på `DatabaseFileName` som sikkerhedsnet).
-- Tabeller: `Koeretoej` (én række pr. køretøj, `KoeretoejIdent` er primærnøgle) + børnetabellerne `KoeretoejAnvendelse`, `KoeretoejSupplerendeKarrosseri`, `KoeretoejDrivmiddel`, `KoeretoejUdstyr`, `KoeretoejBlokeringAarsag` og `KoeretoejTilladelse`.
+- Tabeller: `Koeretoej` (én række pr. køretøj, `KoeretoejIdent` er primærnøgle) + børnetabellerne `KoeretoejAnvendelse`, `KoeretoejSupplerendeKarrosseri`, `KoeretoejDrivmiddel`, `KoeretoejUdstyr`, `KoeretoejBlokeringAarsag` og `KoeretoejTilladelse`. Desuden den afledte `MaerkeOversigt` (se Mærkeoversigten).
 - Børnetabellerne har en intern kolonne `KoeretoejRowId` (forælderens rowid), som kun importen bruger. Opslag vælger den ikke, så filer fra før den fandtes læses på samme måde.
-- Nye filer er i rollback-journal-tilstand (ikke WAL). Efter importen skrives de kun af `EnsureIndexesAsync`, når en fil fra før søgeindekset mangler det. Den skifter til WAL under byggeriet og tilbage bagefter, så læsere normalt ingen `-wal`/`-shm` ser.
+- Nye filer er i rollback-journal-tilstand (ikke WAL). Efter importen skrives de kun af `EnsureIndexesAsync`, når en fil fra før søgeindekset eller mærkeoversigten mangler dem. Den skifter til WAL under byggeriet og tilbage bagefter, så læsere normalt ingen `-wal`/`-shm` ser.
 
 ### Indekser
 | Indeks | Kolonner | Bruges af |
@@ -74,6 +75,14 @@ Målt 2026-12-13 på 12.983.570 køretøjer: uden søgeindekset læser ethvert f
 - `%` og `_` i filtrene escapes, så de matcher sig selv.
 - **Målt** 2026-12-13 gennem API'et på `dmr_2026-10-11.db` (varm cache): nummer med historik (3 køretøjer) 0,01 s, stelnummer 0,01 s, TESLA + "model 3" + Registreret (41.209) 0,09 s, VOLKSWAGEN (1.365.262) side 1 og 2 0,34-0,37 s, præfikset "v" + Registreret (1.035.899) 0,68 s, VOLKSWAGEN + golf + Personbil + 2015-2020 (53.469) side 2.000 0,67 s. `EXPLAIN QUERY PLAN` viser nummer-indekset for nummer + mærke, søgeindekset (interval på `MaerkeNavn`) uden `TEMP B-TREE` for mærke og covering-indekset for stelnummer.
 
+## Mærkeoversigten (`MaerkeOversigt`)
+- **Tabellen** `MaerkeOversigt (MaerkeNavn TEXT NOT NULL COLLATE NOCASE PRIMARY KEY, VehicleCount, RegisteredCount)` i datasæt-filen: én række pr. mærke. Den er afledt af `Koeretoej` og ændres aldrig efter, den er bygget.
+- **Bygges** af `ImportAsync` lige efter indekserne (`DmrDatasetSchema.CreateSummaries`) og af `EnsureIndexesAsync` for filer fra før den fandtes. SQL'en (`SelectMaerkeOversigtSql`) grupperer `MaerkeNavn COLLATE NOCASE` ved et covering-gennemløb af søgeindekset i mærkerækkefølge: målt 9,7 s alene og 13 s med indsættelse og samtidige opslag på 12.983.570 køretøjer. Det er for langsomt til hvert kald, derfor tabellen.
+- **Store/små bogstaver:** mærker, der kun adskiller sig ved store og små bogstaver (a-z), er én række, ligesom mærkefilteret i søgningen. Navnet er den binært mindste stavemåde (`MIN`), dvs. den med flest store bogstaver. 5.973 mærker i `dmr_2026-10-11.db`. 39 køretøjer uden mærke er ikke med.
+- **Registrerede** er `Status = 'Registreret'` (i søgeindekset, så det koster intet). Udløbne numre trækkes ikke fra, for `RegistreringNummerUdloebDato` ligger ikke i indekset.
+- **Mangler tabellen** (lige efter en opdatering, før `EnsureIndexesAsync` er færdig), beregner `GetMaerkerAsync` den i forespørgslen. Svaret er det samme, men tager ~10-14 s, eller et fuldt gennemløb, hvis søgeindekset heller ikke findes endnu.
+- **Paging i hukommelsen:** alle mærker, der passer til præfikset, læses (højst ~6.000 små rækker) og sideinddeles i C#, så den beregnede variant kun køres én gang pr. kald.
+
 ## Samme nummer på flere køretøjer (historik)
 - **`RegistreringNummer` er ikke unik.** Eksporten har også de køretøjer, der tidligere havde nummeret (afmeldt, skrottet eller eksporteret), med `RegistreringNummerUdloebDato` sat til den dag, nummeret forlod dem. I `dmr_2026-10-11.db` sad 139.401 numre på 2-4 køretøjer: 106.880 havde præcis ét aktivt køretøj, 32.589 havde intet (alle afmeldt), og ét (`D1935`) havde to registrerede.
 - **Opslaget vælger det aktive køretøj:** `Status = 'Registreret'` og nummeret ikke udløbet (`RegistreringNummerUdloebDato` er `NULL` eller dags dato eller senere, sammenlignet på de første 10 tegn med dagens danske dato). Ønskeplader har en udløbsdato i fremtiden (retten gælder 8 år) og tæller derfor som aktive.
@@ -106,6 +115,7 @@ Målt 2026-10-13 på en Intel i7-6600U (2 kerner) med NVMe-disk, uden for OneDri
 | Hele importen, parsing + skrivning samtidig (udsnit, 112.128 poster) | ~6.200 køretøjer/s med Server GC (ASP.NET's standard), ~8.000/s med workstation GC |
 | Sletning af dubletters børnerækker (14 mio.) | ~30 s |
 | Indeksbygning efter indlæsning (14 mio.) | ~2,5 min |
+| Mærkeoversigten efter indekserne (13 mio.) | ~10-15 s |
 
 En fuld eksport (~14 mio. poster) tager derfor ~30-40 min + ~3 min til dubletter og indekser.
 

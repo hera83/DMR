@@ -134,6 +134,10 @@ public partial class DmrDatasetRepository
         CreateIndexes(connection);
         logger.LogInformation("DMR conversion: indexes built in {Duration}.", stopwatch.Elapsed);
 
+        stopwatch.Restart();
+        CreateSummaries(connection);
+        logger.LogInformation("DMR conversion: brand summary ({Table}) built in {Duration}.", MaerkeOversigtTable, stopwatch.Elapsed);
+
         if (parsed.Skipped > 0)
         {
             logger.LogWarning("DMR conversion finished with {SkippedCount} unparseable/incomplete records skipped out of {SeenCount} seen.",

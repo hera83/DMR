@@ -238,6 +238,35 @@ internal static class DmrDatasetSchema
         command.ExecuteNonQuery();
     }
 
+    /// <summary>Name of the brand summary table. <c>EnsureIndexesAsync</c> checks for it, and <c>GetMaerkerAsync</c>
+    /// computes it on the fly from <see cref="SelectMaerkeOversigtSql"/> while it is missing.</summary>
+    public const string MaerkeOversigtTable = "MaerkeOversigt";
+
+    /// <summary>
+    /// One row per make: the vehicle count and the count with status Registreret. Makes that only differ in case are
+    /// one row (GetAll's make filter doesn't tell them apart either), shown with the binary-smallest spelling, i.e. the
+    /// most upper case one. Rows without a make are left out. A covering scan of the search index in make order, so no
+    /// sorting: measured 9.7 s on 12,983,570 vehicles, which is why it is computed once per dataset and not per call.
+    /// </summary>
+    public const string SelectMaerkeOversigtSql =
+        "SELECT MIN(MaerkeNavn) AS MaerkeNavn, COUNT(*) AS VehicleCount, SUM(Status = 'Registreret') AS RegisteredCount " +
+        "FROM Koeretoej WHERE MaerkeNavn IS NOT NULL AND MaerkeNavn <> '' GROUP BY MaerkeNavn COLLATE NOCASE";
+
+    /// <summary>Creates and fills <see cref="MaerkeOversigtTable"/>. Needs the search index to be fast. Run it in one
+    /// transaction where readers can see the file, so they never see the table empty.</summary>
+    public const string CreateMaerkeOversigtSql =
+        $"CREATE TABLE {MaerkeOversigtTable} (MaerkeNavn TEXT NOT NULL COLLATE NOCASE PRIMARY KEY, " +
+        "VehicleCount INTEGER NOT NULL, RegisteredCount INTEGER NOT NULL);\n" +
+        $"INSERT INTO {MaerkeOversigtTable} (MaerkeNavn, VehicleCount, RegisteredCount) {SelectMaerkeOversigtSql};";
+
+    /// <summary>Summaries computed from the loaded rows, after <see cref="CreateIndexes"/> (they scan the search index).</summary>
+    public static void CreateSummaries(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = CreateMaerkeOversigtSql;
+        command.ExecuteNonQuery();
+    }
+
     /// <summary>A child table's columns as the import writes them: the read columns plus <see cref="ParentRowIdColumn"/>.</summary>
     public static (string Name, string SqlType)[] WithParentRowId((string Name, string SqlType)[] columns) =>
         [.. columns, (ParentRowIdColumn, "INTEGER")];

@@ -62,6 +62,31 @@ public static class DmrMapper
         RegistreringNummerUdloebDato = source.RegistreringNummerUdloebDato
     };
 
+    public static SearchMaerkerDto ToSearchMaerkerDto(this GetMaerkerDmrRequestDto request) => new()
+    {
+        MaerkeNavn = request.MaerkeNavn,
+        Page = request.Page,
+        PageSize = request.PageSize
+    };
+
+    public static GetMaerkerDmrResponseDto ToGetMaerkerDmrResponseDto(this MaerkeSearchResultDto result) => new()
+    {
+        DatasetSourceFileName = result.Dataset.SourceFileName,
+        DatasetSourceFileModifiedAt = result.Dataset.SourceFileModifiedAt,
+        DatasetCreatedAt = result.Dataset.CreatedAt,
+        Items = result.Items.Select(x => x.ToMaerkeItemDto()).ToList(),
+        TotalCount = result.TotalCount,
+        Page = result.Page,
+        PageSize = result.PageSize
+    };
+
+    public static MaerkeItemDto ToMaerkeItemDto(this MaerkeDto source) => new()
+    {
+        MaerkeNavn = source.MaerkeNavn,
+        VehicleCount = source.VehicleCount,
+        RegisteredCount = source.RegisteredCount
+    };
+
     public static VehicleDto ToVehicleDto(this KoeretoejDto source) => new()
     {
         KoeretoejIdent = source.KoeretoejIdent,

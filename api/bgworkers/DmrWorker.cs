@@ -31,8 +31,9 @@ public class DmrWorker(IServiceScopeFactory scopeFactory, ILogger<DmrWorker> log
                     await using var scope = scopeFactory.CreateAsyncScope();
                     var manager = scope.ServiceProvider.GetRequiredService<IDmrIngestManager>();
 
-                    // First thing on every pass, so a dataset from before the search index gets it right after a
-                    // deploy, not at the next window. A no-op (one sqlite_master query) once the index is there.
+                    // First thing on every pass, so a dataset from before the search index or brand summary gets
+                    // them right after a deploy, not at the next window. A no-op (two sqlite_master queries) once
+                    // they are there.
                     await manager.EnsureIndexesAsync(stoppingToken);
 
                     if (await manager.HasSucceededSinceAsync(GetCurrentWindowStartLocal(DateTime.Now).ToUniversalTime(), stoppingToken))

@@ -4,7 +4,8 @@ using static api.Repositories.DmrDatasets.DmrDatasetSchema;
 
 namespace api.Repositories.DmrDatasets;
 
-/// <summary>Adds indexes that dataset files built by earlier versions lack. The only write to a dataset file after its import.</summary>
+/// <summary>Adds the search index and the brand summary (<see cref="DmrDatasetSchema.MaerkeOversigtTable"/>) that dataset
+/// files built by earlier versions lack. The only write to a dataset file after its import.</summary>
 public partial class DmrDatasetRepository
 {
     /// <summary>
@@ -37,8 +38,9 @@ public partial class DmrDatasetRepository
         }.ToString());
         await connection.OpenAsync(cancellationToken);
 
-        if (await ExecuteScalarAsync(connection, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = @name;",
-                cancellationToken, ("@name", SearchIndexName)) is long count && count > 0)
+        var hasSearchIndex = await SchemaObjectExistsAsync(connection, "index", SearchIndexName, cancellationToken);
+        var hasMaerkeOversigt = await SchemaObjectExistsAsync(connection, "table", MaerkeOversigtTable, cancellationToken);
+        if (hasSearchIndex && hasMaerkeOversigt)
         {
             return false;
         }
@@ -49,17 +51,38 @@ public partial class DmrDatasetRepository
         var journalMode = await ExecuteScalarAsync(connection, "PRAGMA journal_mode = WAL;", cancellationToken) as string;
         if (!string.Equals(journalMode, "wal", StringComparison.OrdinalIgnoreCase))
         {
-            logger.LogWarning("Could not switch DMR dataset {DatabaseFileName} to WAL (journal mode is {JournalMode}); the search index is built on a later run.",
+            logger.LogWarning("Could not switch DMR dataset {DatabaseFileName} to WAL (journal mode is {JournalMode}); the search index and brand summary are built on a later run.",
                 dataset.DatabaseFileName, journalMode);
             return false;
         }
 
-        logger.LogInformation("DMR dataset {DatabaseFileName} has no search index; building {IndexName}.", dataset.DatabaseFileName, SearchIndexName);
-        var stopwatch = Stopwatch.StartNew();
         await ExecuteScalarAsync(connection, "PRAGMA threads = 4;", cancellationToken);
-        await ExecuteScalarAsync(connection, CreateSearchIndexSql, cancellationToken);
+        if (!hasSearchIndex)
+        {
+            logger.LogInformation("DMR dataset {DatabaseFileName} has no search index; building {IndexName}.", dataset.DatabaseFileName, SearchIndexName);
+            var stopwatch = Stopwatch.StartNew();
+            await ExecuteScalarAsync(connection, CreateSearchIndexSql, cancellationToken);
+            logger.LogInformation("Built {IndexName} on DMR dataset {DatabaseFileName} in {Duration}.", SearchIndexName, dataset.DatabaseFileName, stopwatch.Elapsed);
+        }
+
+        if (!hasMaerkeOversigt)
+        {
+            // CREATE and INSERT in one transaction: GetMaerkerAsync uses the table as soon as it exists, so it must
+            // never see it empty. Until the commit it computes the summary on the fly.
+            logger.LogInformation("DMR dataset {DatabaseFileName} has no brand summary; building {Table}.", dataset.DatabaseFileName, MaerkeOversigtTable);
+            var stopwatch = Stopwatch.StartNew();
+            await using (var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken))
+            {
+                await using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = CreateMaerkeOversigtSql;
+                await command.ExecuteNonQueryAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            logger.LogInformation("Built {Table} on DMR dataset {DatabaseFileName} in {Duration}.", MaerkeOversigtTable, dataset.DatabaseFileName, stopwatch.Elapsed);
+        }
+
         await ExecuteScalarAsync(connection, "PRAGMA wal_checkpoint(TRUNCATE);", cancellationToken);
-        logger.LogInformation("Built {IndexName} on DMR dataset {DatabaseFileName} in {Duration}.", SearchIndexName, dataset.DatabaseFileName, stopwatch.Elapsed);
 
         // Back to the journal mode a fresh import has, so every dataset file looks the same. Not worth failing over:
         // a file in WAL mode serves lookups just as well, and DeleteDatabaseFiles already removes -wal/-shm.
@@ -74,6 +97,10 @@ public partial class DmrDatasetRepository
 
         return true;
     }
+
+    private static async Task<bool> SchemaObjectExistsAsync(SqliteConnection connection, string type, string name, CancellationToken cancellationToken) =>
+        await ExecuteScalarAsync(connection, "SELECT COUNT(*) FROM sqlite_master WHERE type = @type AND name = @name;",
+            cancellationToken, ("@type", type), ("@name", name)) is long count && count > 0;
 
     private static async Task<object?> ExecuteScalarAsync(
         SqliteConnection connection,

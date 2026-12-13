@@ -44,6 +44,21 @@ public class DmrController(IDmrDatasetRepository dmrDatasetRepository) : Control
         return Ok(result.ToGetAllDmrResponseDto());
     }
 
+    /// <summary>Mærkelisten: alle mærker i det nyeste datasæt med antal køretøjer i alt og antal registrerede, flest
+    /// registrerede først. Brug den til at finde den stavemåde, GetAll skal have i maerkeNavn. 404, hvis der endnu ikke
+    /// er indlæst et datasæt.</summary>
+    [HttpGet]
+    public async Task<ActionResult<GetMaerkerDmrResponseDto>> GetMaerker([FromQuery] GetMaerkerDmrRequestDto request, CancellationToken cancellationToken)
+    {
+        var result = await dmrDatasetRepository.GetMaerkerAsync(request.ToSearchMaerkerDto(), cancellationToken);
+        if (result is null)
+        {
+            return NotFound();
+        }
+
+        return Ok(result.ToGetMaerkerDmrResponseDto());
+    }
+
     /// <summary>Henter ét køretøj på Motorstyrelsens faste id (koeretoejIdent), som ikke skifter, når nummerpladen
     /// skifter. 404, hvis id'et ikke findes, eller hvis der endnu ikke er indlæst et datasæt.</summary>
     [HttpGet("{koeretoejIdent}")]

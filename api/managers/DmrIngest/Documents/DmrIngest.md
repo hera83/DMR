@@ -9,7 +9,7 @@
 | Metode | Beskrivelse |
 |---|---|
 | `HasSucceededSinceAsync(DateTime since)` | `true`, hvis en kørsel er lykkedes på eller efter `since` (UTC). Bruges af `DmrWorker` til at afgøre, om det aktuelle tidsvindue allerede er klaret. |
-| `EnsureIndexesAsync()` | Tilføjer søgeindekset til det aktuelle datasæt, hvis det mangler (`IDmrDatasetRepository.EnsureIndexesAsync`). Logger og sluger fejl, så `DmrWorker` altid går videre til `RunAsync`. Kaldes af `DmrWorker` først i hvert gennemløb, også ved opstart. |
+| `EnsureIndexesAsync()` | Tilføjer søgeindekset og mærkeoversigten til det aktuelle datasæt, hvis de mangler (`IDmrDatasetRepository.EnsureIndexesAsync`). Logger og sluger fejl, så `DmrWorker` altid går videre til `RunAsync`. Kaldes af `DmrWorker` først i hvert gennemløb, også ved opstart. |
 | `RunAsync()` | Kører hele forløbet én gang og logger det som én `DmrWorkerRuns`-række. Returnerer `true` ved succes (også "Database is up to date."). Fanger og logger alle fejl undtagen nedlukning (annullering af dens egen token). |
 
 ## Forløb

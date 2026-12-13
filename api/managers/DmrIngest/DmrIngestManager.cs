@@ -24,9 +24,10 @@ public class DmrIngestManager(
         dmrWorkerRunRepository.HasSucceededSinceAsync(since, cancellationToken);
 
     /// <summary>
-    /// Adds the indexes a dataset file built by an earlier version lacks (see DmrDatasetRepository.EnsureIndexesAsync).
-    /// A failure is logged and swallowed: lookups work without the index (a search on make is just slow), the next
-    /// import has it anyway, and the worker must still go on to its ingest run.
+    /// Adds the search index and brand summary a dataset file built by an earlier version lacks (see
+    /// DmrDatasetRepository.EnsureIndexesAsync). A failure is logged and swallowed: lookups work without them (a search
+    /// on make and the brand list are just slow), the next import has them anyway, and the worker must still go on to
+    /// its ingest run.
     /// </summary>
     public async Task EnsureIndexesAsync(CancellationToken cancellationToken = default)
     {
@@ -36,7 +37,7 @@ public class DmrIngestManager(
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            logger.LogError(ex, "DMR ingest: could not add the search index to the current dataset; retrying on the next run.");
+            logger.LogError(ex, "DMR ingest: could not add the search index or brand summary to the current dataset; retrying on the next run.");
         }
     }
 

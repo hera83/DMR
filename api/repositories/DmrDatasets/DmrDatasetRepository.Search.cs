@@ -107,7 +107,7 @@ public partial class DmrDatasetRepository
             result.TotalCount = Convert.ToInt32(await count.ExecuteScalarAsync(cancellationToken));
         }
 
-        if (result.TotalCount <= (page - 1) * pageSize)
+        if (result.TotalCount <= (long)(page - 1) * pageSize)
         {
             return result;
         }

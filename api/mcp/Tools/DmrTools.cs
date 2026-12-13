@@ -52,7 +52,7 @@ public class DmrTools(IDmrDatasetRepository dmrDatasetRepository)
         ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("""
         Søger efter køretøjer i det nyeste DMR-datasæt med filtre (AND) og returnerer én side med de felter, der skiller køretøjerne ad, plus totalCount og oplysninger om datasættet.
-        Mindst ét af registreringNummer, stelNummer og maerkeNavn skal være sat. Brug registreringNummer til alle køretøjer, der har haft en nummerplade (historikken), stelNummer til et VIN og maerkeNavn (starter med) sammen med modelNavn, status, koeretoejArtNavn og modelår for at finde og tælle en bestemt type køretøj. Hent flere med page. Hent alle felter for ét køretøj med dmr_get_by_id og koeretoejIdent.
+        Mindst ét af registreringNummer, stelNummer og maerkeNavn skal være sat. Er du i tvivl om stavemåden på et mærke, så find den med dmr_get_maerker først. Brug registreringNummer til alle køretøjer, der har haft en nummerplade (historikken), stelNummer til et VIN og maerkeNavn (starter med) sammen med modelNavn, status, koeretoejArtNavn og modelår for at finde og tælle en bestemt type køretøj. Hent flere med page. Hent alle felter for ét køretøj med dmr_get_by_id og koeretoejIdent.
         Et mærke kan give over en million træffere: indsnævr med status Registreret og art, og brug totalCount frem for at hente alle sider.
         Adgang: Alle nøgler (master-nøglen og udstedte nøgler).
         Fejl: 400, hvis ingen af de tre er sat, eller input er ugyldigt. 404, hvis der endnu ikke er indlæst data. Ingen træffere er ikke en fejl, men en tom liste.
@@ -66,5 +66,24 @@ public class DmrTools(IDmrDatasetRepository dmrDatasetRepository)
         var result = await dmrDatasetRepository.SearchVehiclesAsync(request.ToSearchKoeretoejerDto(), cancellationToken)
             ?? throw McpErrors.NotFound("Der er endnu ikke indlæst et DMR-datasæt. Se dmrDataFreshness med health_get.");
         return result.ToGetAllDmrResponseDto();
+    }
+
+    [McpServerTool(Name = "dmr_get_maerker", Title = "Hent mærkelisten",
+        ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
+    [Description("""
+        Returnerer mærkerne i det nyeste DMR-datasæt med antal køretøjer i alt (vehicleCount) og antal med status Registreret (registeredCount), flest registrerede først, plus totalCount og oplysninger om datasættet.
+        Brug den til at finde den præcise stavemåde på et mærke, før du søger med dmr_get_all (fx VOLKSWAGEN og ikke VW), og til at svare på, hvor mange køretøjer et mærke har. Stavemåder, der kun adskiller sig ved store og små bogstaver, er samlet. Filtrér med maerkeNavn (starter med), og hent flere med page.
+        Adgang: Alle nøgler (master-nøglen og udstedte nøgler).
+        Fejl: 400 ved ugyldigt input. 404, hvis der endnu ikke er indlæst data. Ingen træffere er ikke en fejl, men en tom liste.
+        API: GET /api/Dmr/GetMaerker
+        """)]
+    public async Task<GetMaerkerDmrResponseDto> GetMaerker(
+        [Description("Filter og paging.")] GetMaerkerDmrRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        McpValidation.Validate(request);
+        var result = await dmrDatasetRepository.GetMaerkerAsync(request.ToSearchMaerkerDto(), cancellationToken)
+            ?? throw McpErrors.NotFound("Der er endnu ikke indlæst et DMR-datasæt. Se dmrDataFreshness med health_get.");
+        return result.ToGetMaerkerDmrResponseDto();
     }
 }
