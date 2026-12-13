@@ -10,8 +10,9 @@ namespace api.Controllers;
 [Route("api/[controller]/[action]")]
 public class DmrController(IDmrDatasetRepository dmrDatasetRepository) : ControllerBase
 {
-    /// <summary>Slår et køretøj op på registreringsnummer (store og små bogstaver er ligegyldige). 404, hvis nummeret
-    /// ikke findes, eller hvis der endnu ikke er indlæst et datasæt.</summary>
+    /// <summary>Slår et køretøj op på registreringsnummer (store og små bogstaver er ligegyldige). Har nummeret siddet
+    /// på flere køretøjer, returneres det aktive (status Registreret og nummeret ikke udløbet), ellers det, der havde
+    /// nummeret senest. 404, hvis nummeret ikke findes, eller hvis der endnu ikke er indlæst et datasæt.</summary>
     [HttpGet("{registreringNummer}")]
     public async Task<ActionResult<GetVehicleDmrResponseDto>> GetVehicle(
         [Description("Registreringsnummeret (nummerpladen) uden mellemrum, fx AB12345. Store og små bogstaver er ligegyldige.")] string registreringNummer,

@@ -13,6 +13,7 @@ public class DmrTools(IDmrDatasetRepository dmrDatasetRepository)
         ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("""
         Slår et køretøj op på registreringsnummer i det nyeste DMR-datasæt og returnerer alle felter fra Motorstyrelsens eksport plus oplysninger om datasættet.
+        Har nummeret siddet på flere køretøjer, returneres det aktive (status Registreret og nummeret ikke udløbet). Er intet af dem aktivt, returneres det, der havde nummeret senest: tjek status og registreringNummerUdloebDato.
         Brug den, når brugeren spørger om et køretøj med en nummerplade. Læs get_guide med topic dmr for felternes betydning. Dataene kan være op til en uge gamle (se datasetSourceFileModifiedAt).
         Adgang: Alle nøgler (master-nøglen og udstedte nøgler).
         Fejl: 404, hvis nummeret ikke findes, eller hvis der endnu ikke er indlæst data.

@@ -1,3 +1,4 @@
+using System.Globalization;
 using api.Repositories.DmrDatasets.Dtos;
 using api.Repositories.DmrDatasets.Mappers;
 using Microsoft.Data.Sqlite;
@@ -61,10 +62,23 @@ public partial class DmrDatasetRepository
         // The column is already COLLATE NOCASE (see DmrDatasetSchema.KoeretoejColumns), which is what lets
         // the index be used. The query-side COLLATE NOCASE costs nothing on such a file, and keeps lookups
         // case-insensitive against a file built before the column got its collation.
+        //
+        // A registration number isn't unique: the export also has the vehicles that carried it before (deregistered,
+        // scrapped or exported, with RegistreringNummerUdloebDato set to when the number left them). Measured on
+        // dmr_2026-10-11.db: 139,401 numbers sit on 2-4 vehicles. The active vehicle comes first: status Registreret and
+        // the number not expired (no expiry date, or one that is today or later, as on a personalised plate). If no
+        // vehicle is active, the newest status change wins, i.e. the vehicle that had the number last. Each number has
+        // at most a handful of rows, so the sort after the index lookup costs nothing.
         command.CommandText =
             $"SELECT {string.Join(", ", KoeretoejColumns.Select(c => c.Name))} FROM Koeretoej " +
-            "WHERE RegistreringNummer = @RegistreringNummer COLLATE NOCASE LIMIT 1;";
+            "WHERE RegistreringNummer = @RegistreringNummer COLLATE NOCASE " +
+            "ORDER BY CASE WHEN Status = 'Registreret' AND (RegistreringNummerUdloebDato IS NULL " +
+            "OR substr(RegistreringNummerUdloebDato, 1, 10) >= @Today) THEN 0 ELSE 1 END, StatusDato DESC " +
+            "LIMIT 1;";
         command.Parameters.AddWithValue("@RegistreringNummer", registreringNummer);
+        // The export's dates are Danish calendar dates (e.g. 2027-09-14+02:00). DateTime.Now is Danish time: the
+        // container runs with TZ=Europe/Copenhagen (docker.md).
+        command.Parameters.AddWithValue("@Today", DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? reader.ToKoeretoejDto() : null;

@@ -15,7 +15,7 @@
 | `GetLatestAsync()` | Det nyeste datasæt (efter `CreatedAt`), eller `null` hvis intet er indlæst. "Det aktuelle datasæt" betyder altid dette. |
 | `ImportAsync(ImportDmrDatasetDto dto)` | Streamer XML'en direkte ud af zip'en ind i en ny datasæt-fil, flytter den på plads, registrerer rækken og sletter zip'en. Tager ~30-40 min på den fulde eksport (2-kerne laptop), så den må aldrig awaites i et HTTP-request. Returnerer datasættet + antal køretøjer, dublet-poster og sprungne poster. |
 | `PruneAsync(int keep)` | Beholder de `keep` nyeste datasæt og sletter resten: både række og fil. Returnerer antal slettede. |
-| `GetVehicleByRegistreringNummerAsync(string registreringNummer)` | Slår et køretøj op (case-insensitivt) i det nyeste datasæt, inkl. underlister. `null` hvis intet datasæt findes, eller nummeret ikke findes. Hurtig: ét indekseret opslag + seks små forespørgsler. |
+| `GetVehicleByRegistreringNummerAsync(string registreringNummer)` | Slår et køretøj op (case-insensitivt) i det nyeste datasæt, inkl. underlister. Har nummeret siddet på flere køretøjer, vælges det aktive (se Samme nummer på flere køretøjer). `null` hvis intet datasæt findes, eller nummeret ikke findes. Hurtig: ét indekseret opslag + seks små forespørgsler. |
 
 ## Filer
 - `DmrDatasetRepository.cs`: tabellen, stier, `ImportAsync` og oprydning. `DmrDatasetRepository.Import.cs`: XML→SQLite. `DmrDatasetRepository.Vehicles.cs`: opslag.
@@ -49,6 +49,13 @@
 - **Posten med den seneste `LeasingGyldigFra` beholdes.** En manglende eller ulæselig dato tæller som ældst. Ved samme dato vinder den senere post i filen.
 - `VehicleBatchWriter.Add` finder dubletten via primærnøglen, sletter den tabende `Koeretoej`-række med det samme og husker dens rowid. `Finish` sletter derefter alle tabende børnerækker i én omgang via `KoeretoejRowId`.
 - Rowid sættes eksplicit og stiger altid. Ellers ville SQLite genbruge en netop slettet højeste rowid, og en dublet lige efter den post, den erstatter, ville miste sine egne børnerækker.
+
+## Samme nummer på flere køretøjer (historik)
+- **`RegistreringNummer` er ikke unik.** Eksporten har også de køretøjer, der tidligere havde nummeret (afmeldt, skrottet eller eksporteret), med `RegistreringNummerUdloebDato` sat til den dag, nummeret forlod dem. I `dmr_2026-10-11.db` sad 139.401 numre på 2-4 køretøjer: 106.880 havde præcis ét aktivt køretøj, 32.589 havde intet (alle afmeldt), og ét (`D1935`) havde to registrerede.
+- **Opslaget vælger det aktive køretøj:** `Status = 'Registreret'` og nummeret ikke udløbet (`RegistreringNummerUdloebDato` er `NULL` eller dags dato eller senere, sammenlignet på de første 10 tegn med dagens danske dato). Ønskeplader har en udløbsdato i fremtiden (retten gælder 8 år) og tæller derfor som aktive.
+- **Ellers den nyeste:** blandt flere aktive, eller når intet er aktivt, vinder den nyeste `StatusDato`, dvs. det køretøj, der havde nummeret senest. Opslaget giver derfor aldrig 404 for et nummer, der findes.
+- Rækkerne sorteres efter indeksopslaget (`ORDER BY` i `ReadKoeretoejAsync`). Der er højst få rækker pr. nummer, så det koster intet (målt under 1 ms).
+- Afmeldte køretøjer med et nummer, der ikke er genbrugt, returneres stadig. Klienten ser forskellen på `Status` og `RegistreringNummerUdloebDato`.
 
 ## Robusthed
 - `XmlSerializer` ignorerer ukendte elementer, så nye felter i eksporten bryder ikke importen.

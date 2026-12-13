@@ -23,11 +23,12 @@ Felterne er rå værdier fra eksporten. Tal er tal, flag er 1 (ja) eller 0 (nej)
 | `udstyr`, `tilladelser`, `blokeringAarsager`, `supplerendeKarrosserier`, `anvendelser` | Lister | Tomme, når der ikke er noget |
 
 ## Regler
-- Opslag sker kun på det nuværende registreringsnummer. Der er ingen søgning på stelnummer, mærke eller model.
+- Opslag sker kun på registreringsnummeret. Der er ingen søgning på stelnummer, mærke eller model.
+- Et registreringsnummer kan have siddet på flere køretøjer, fx et gammelt afmeldt køretøj og det, der kører med nummeret i dag. Svaret er altid ét køretøj: det aktive, dvs. `status` Registreret og et nummer, der ikke er udløbet (`registreringNummerUdloebDato` mangler eller er i dag eller senere, som på en ønskeplade). Er intet af køretøjerne aktivt, returneres det, der havde nummeret senest (nyeste `statusDato`). Se på `status` og `registreringNummerUdloebDato` for at vide, om køretøjet stadig kører med nummeret.
 - Dataene kan være op til en uge gamle (eksporten kommer typisk ugentligt). Se `datasetSourceFileModifiedAt` eller `health_get`.
 - Et leaset køretøj har kun den nyeste leasingperiode.
 - Eksporten har ingen oplysninger om ejere eller brugere.
-- 404 betyder, at nummeret ikke findes i det nyeste datasæt (fx et afmeldt nummer, der er genbrugt, eller en stavefejl), eller at der endnu ikke er indlæst data.
+- 404 betyder, at nummeret ikke findes i det nyeste datasæt (fx en stavefejl), eller at der endnu ikke er indlæst data.
 
 ## Arbejdsgange
 ### Slå et køretøj op

@@ -13,7 +13,7 @@ DMR API holder en lokal kopi af Motorstyrelsens Digitale Motorregister (DMR). En
 | Log | Serverens egen log, fx fejlede indlæsninger | `logs_search` | `logs` |
 
 ## Sammenhænge
-- Et køretøj har et fast id (`koeretoejIdent`), mens registreringsnummeret kan skifte. Opslag sker på det nuværende registreringsnummer.
+- Et køretøj har et fast id (`koeretoejIdent`), mens registreringsnummeret kan skifte. Et nummer kan derfor have siddet på flere køretøjer, og opslag returnerer det aktive (se guide-emnet `dmr`).
 - Datasættet opdateres, når Motorstyrelsen lægger en ny eksport. `health_get` viser alderen i `dmrDataFreshness.ageInDays`: under 8 dage er `Healthy`, 8-13 dage `Warning`, og 14 dage eller mere `Unhealthy`.
 - Fejler indlæsningen, ligger fejlen i loggen (`logs_search` med `level` = "Error"). Det kræver master-nøglen.
 - Prompts: `dmr_lookup_vehicle` (alle nøgler), `keys_issue_key` og `logs_find_errors` (kun master-nøglen).
