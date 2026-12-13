@@ -1,7 +1,7 @@
 # DmrDatasets (repository)
 
 **Formål:** Konverterer Motorstyrelsens DMR-eksport (`ESStatistikListeModtag`, en zip med én XML-fil på ~120 GB) til en SQLite-fil pr. datasæt, holder styr på datasættene og slår køretøjer op i det nyeste.
-**Brug det når:** opgaven handler om de indlæste DMR-data: import, oprydning af gamle datasæt eller opslag af køretøjer.
+**Brug det når:** opgaven handler om de indlæste DMR-data: import, oprydning af gamle datasæt, opslag af køretøjer eller søgning efter køretøjer.
 **Brug det ikke til:** at hente eksporten fra FTP (det er `services/Ftp`) eller at styre selve indlæsningsforløbet (det er `managers/DmrIngest`).
 **Tabeller/filer:**
 - Tabellen `DmrDatasets` i `app.db` (én række pr. datasæt)
@@ -17,10 +17,11 @@
 | `EnsureIndexesAsync()` | Tilføjer søgeindekset (`IX_Koeretoej_Maerke`) til det nyeste datasæt, hvis filen er bygget, før indekset fandtes. Skifter filen til WAL, mens indekset bygges, så opslag kører videre, og tilbage til rollback-journal bagefter. `true`, hvis indekset blev bygget. Ellers en hurtig no-op (ét opslag i `sqlite_master`). Kaldes kun af `DmrIngestManager` (fra `DmrWorker`), aldrig fra et request: målt 1 min. 37 s på `dmr_2026-10-11.db`. |
 | `PruneAsync(int keep)` | Beholder de `keep` nyeste datasæt og sletter resten: både række og fil. Returnerer antal slettede. |
 | `GetVehicleByKoeretoejIdentAsync(string koeretoejIdent)` | Henter ét køretøj på primærnøglen i det nyeste datasæt, inkl. underlister. `null` hvis intet datasæt findes, eller id'et ikke findes. Ét opslag i primærnøglens indeks + seks små forespørgsler. |
+| `SearchVehiclesAsync(SearchKoeretoejerDto search)` | Søger i det nyeste datasæt med filtre (AND) og paging (`PageSize` 1-100) og returnerer én side `KoeretoejListItemDto` (de kolonner, der skiller køretøjer ad) + `TotalCount`. Mindst ét af `RegistreringNummer`, `StelNummer` og `MaerkeNavn` skal være sat, ellers `ArgumentException` (kalderen validerer først). `null` hvis intet datasæt findes. Se Søgning. |
 | `GetVehicleByRegistreringNummerAsync(string registreringNummer)` | Slår et køretøj op (case-insensitivt) i det nyeste datasæt, inkl. underlister. Har nummeret siddet på flere køretøjer, vælges det aktive (se Samme nummer på flere køretøjer). `null` hvis intet datasæt findes, eller nummeret ikke findes. Hurtig: ét indekseret opslag + seks små forespørgsler. |
 
 ## Filer
-- `DmrDatasetRepository.cs`: tabellen, stier, `ImportAsync` og oprydning. `DmrDatasetRepository.Import.cs`: XML→SQLite. `DmrDatasetRepository.Indexes.cs`: `EnsureIndexesAsync`. `DmrDatasetRepository.Vehicles.cs`: opslag. Begge opslag går gennem `LookupVehicleAsync`, som åbner det nyeste datasæt (`OpenDatasetForReadAsync`) og læser de seks underlister.
+- `DmrDatasetRepository.cs`: tabellen, stier, `ImportAsync` og oprydning. `DmrDatasetRepository.Import.cs`: XML→SQLite. `DmrDatasetRepository.Indexes.cs`: `EnsureIndexesAsync`. `DmrDatasetRepository.Vehicles.cs`: opslag. Begge opslag går gennem `LookupVehicleAsync`, som åbner det nyeste datasæt (`OpenDatasetForReadAsync`) og læser de seks underlister. `DmrDatasetRepository.Search.cs`: `SearchVehiclesAsync`.
 - `DmrDatasetSchema.cs`: kolonnelisterne, der styrer både `CREATE TABLE` og `INSERT`, så de aldrig kan drive fra hinanden, samt tabeller og indekser.
 - `VehicleBatchWriter.cs`: skriver køretøjerne, afgør dubletter og samler mange køretøjer pr. transaktion.
 - `PreparedInsert.cs`: én forberedt `INSERT` på SQLite-handlet med værdier bundet efter position.
@@ -39,8 +40,8 @@
 | Indeks | Kolonner | Bruges af |
 |---|---|---|
 | Primærnøglen | `KoeretoejIdent` | Opslag på id og dubletter under importen |
-| `IX_Koeretoej_RegistreringNummer` | `RegistreringNummer` (NOCASE fra kolonnen) | Opslag på nummerplade |
-| `IX_Koeretoej_StelNummer` | `StelNummer` | Søgning på stelnummer |
+| `IX_Koeretoej_RegistreringNummer` | `RegistreringNummer` (NOCASE fra kolonnen) | Opslag og søgning på nummerplade |
+| `IX_Koeretoej_StelNummer` | `StelNummer` | Søgning på stelnummer (`SearchVehiclesAsync`) |
 | `IX_Koeretoej_Maerke` (søgeindekset) | `MaerkeNavn COLLATE NOCASE, ModelNavn COLLATE NOCASE, Status, KoeretoejArtNavn, ModelAar` | Søgning på mærke med filtre på model, status, art og modelår |
 | `IX_<børnetabel>_KoeretoejIdent` | `KoeretoejIdent` | Underlisterne ved opslag |
 
@@ -65,11 +66,19 @@ Målt 2026-12-13 på 12.983.570 køretøjer: uden søgeindekset læser ethvert f
 - `VehicleBatchWriter.Add` finder dubletten via primærnøglen, sletter den tabende `Koeretoej`-række med det samme og husker dens rowid. `Finish` sletter derefter alle tabende børnerækker i én omgang via `KoeretoejRowId`.
 - Rowid sættes eksplicit og stiger altid. Ellers ville SQLite genbruge en netop slettet højeste rowid, og en dublet lige efter den post, den erstatter, ville miste sine egne børnerækker.
 
+## Søgning (`SearchVehiclesAsync`)
+- **Kun indekserede ankre.** Hver søgning starter i et indeks: `RegistreringNummer` (præcis, NOCASE), `StelNummer` (præcis, `IN (værdi, VÆRDI)`, fordi indekset skelner mellem store og små bogstaver, og kun ét stelnummer i 13 mio. har små bogstaver) eller `MaerkeNavn` (præfiks med `LIKE 'x%' ESCAPE '\'`, som SQLite gør til et interval i søgeindekset). `ModelNavn` (indeholder), `Status`, `KoeretoejArtNavn` (præcis, NOCASE) og `ModelAar` (interval) indsnævrer kun. De ligger alle i søgeindekset, så med et mærke tjekkes de på indeksposterne uden opslag i tabellen.
+- **Rækkefølge:** med nummer eller stelnummer `ActiveFirstOrderBy` (samme regel som `GetVehicleByRegistreringNummerAsync`) og derefter `KoeretoejIdent`. Med mærke alene præcis søgeindeksets kolonner + `rowid` (`SearchIndexOrderBy`), så SQLite går indekset igennem i rækkefølge uden at sortere, og de rækker, en side springer over, aldrig læses i tabellen. NULL-modeller står først.
+- **To forespørgsler:** `COUNT(*)` og derefter siden med `LIMIT/OFFSET`. Ligger siden efter sidste træffer, springes den anden over.
+- **Store/små bogstaver:** NOCASE og `LIKE` ignorerer kun forskellen for a-z, så Æ/æ, Ø/ø og Å/å skelnes.
+- `%` og `_` i filtrene escapes, så de matcher sig selv.
+- **Målt** 2026-12-13 gennem API'et på `dmr_2026-10-11.db` (varm cache): nummer med historik (3 køretøjer) 0,01 s, stelnummer 0,01 s, TESLA + "model 3" + Registreret (41.209) 0,09 s, VOLKSWAGEN (1.365.262) side 1 og 2 0,34-0,37 s, præfikset "v" + Registreret (1.035.899) 0,68 s, VOLKSWAGEN + golf + Personbil + 2015-2020 (53.469) side 2.000 0,67 s. `EXPLAIN QUERY PLAN` viser nummer-indekset for nummer + mærke, søgeindekset (interval på `MaerkeNavn`) uden `TEMP B-TREE` for mærke og covering-indekset for stelnummer.
+
 ## Samme nummer på flere køretøjer (historik)
 - **`RegistreringNummer` er ikke unik.** Eksporten har også de køretøjer, der tidligere havde nummeret (afmeldt, skrottet eller eksporteret), med `RegistreringNummerUdloebDato` sat til den dag, nummeret forlod dem. I `dmr_2026-10-11.db` sad 139.401 numre på 2-4 køretøjer: 106.880 havde præcis ét aktivt køretøj, 32.589 havde intet (alle afmeldt), og ét (`D1935`) havde to registrerede.
 - **Opslaget vælger det aktive køretøj:** `Status = 'Registreret'` og nummeret ikke udløbet (`RegistreringNummerUdloebDato` er `NULL` eller dags dato eller senere, sammenlignet på de første 10 tegn med dagens danske dato). Ønskeplader har en udløbsdato i fremtiden (retten gælder 8 år) og tæller derfor som aktive.
 - **Ellers den nyeste:** blandt flere aktive, eller når intet er aktivt, vinder den nyeste `StatusDato`, dvs. det køretøj, der havde nummeret senest. Opslaget giver derfor aldrig 404 for et nummer, der findes.
-- Rækkerne sorteres efter indeksopslaget (`ORDER BY` i `ReadKoeretoejAsync`). Der er højst få rækker pr. nummer, så det koster intet (målt under 1 ms).
+- Rækkerne sorteres efter indeksopslaget (`ActiveFirstOrderBy`, som `SearchVehiclesAsync` også bruger, så søgning på nummer viser det aktive køretøj først). Der er højst få rækker pr. nummer, så det koster intet (målt under 1 ms).
 - Afmeldte køretøjer med et nummer, der ikke er genbrugt, returneres stadig. Klienten ser forskellen på `Status` og `RegistreringNummerUdloebDato`.
 
 ## Robusthed
@@ -84,7 +93,7 @@ Målt 2026-12-13 på 12.983.570 køretøjer: uden søgeindekset læser ethvert f
 - `KoeretoejBlokeringAarsagListe` er modelleret som liste, men der er kun set én årsag pr. køretøj.
 - `TilladelseTypeDetaljeValg` har kun varianten `VariabelKombination` mappet (reference til et koblet køretøj). Andre varianter droppes stille.
 - Kun den nyeste leasingperiode gemmes. De øvrige perioder for et leaset køretøj findes ikke i datasættet.
-- Opslag sker kun på `RegistreringNummer`. `StelNummer` er indekseret, men har endnu ingen metode.
+- Søgning på model, status, art og modelår kræver et mærke, nummer eller stelnummer. Uden et af dem ville forespørgslen læse hele tabellen (27-36 s).
 - Eksporten indeholder ingen persondata (ingen ejer/bruger/CPR/CVR/adresse).
 
 ## Ydelse

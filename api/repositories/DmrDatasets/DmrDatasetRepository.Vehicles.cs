@@ -113,18 +113,26 @@ public partial class DmrDatasetRepository
         // at most a handful of rows, so the sort after the index lookup costs nothing.
         command.CommandText =
             $"SELECT {string.Join(", ", KoeretoejColumns.Select(c => c.Name))} FROM Koeretoej " +
-            "WHERE RegistreringNummer = @RegistreringNummer COLLATE NOCASE " +
-            "ORDER BY CASE WHEN Status = 'Registreret' AND (RegistreringNummerUdloebDato IS NULL " +
-            "OR substr(RegistreringNummerUdloebDato, 1, 10) >= @Today) THEN 0 ELSE 1 END, StatusDato DESC " +
-            "LIMIT 1;";
+            $"WHERE RegistreringNummer = @RegistreringNummer COLLATE NOCASE ORDER BY {ActiveFirstOrderBy} LIMIT 1;";
         command.Parameters.AddWithValue("@RegistreringNummer", registreringNummer);
-        // The export's dates are Danish calendar dates (e.g. 2027-09-14+02:00). DateTime.Now is Danish time: the
-        // container runs with TZ=Europe/Copenhagen (docker.md).
-        command.Parameters.AddWithValue("@Today", DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue("@Today", TodayDanish());
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? reader.ToKoeretoejDto() : null;
     }
+
+    /// <summary>
+    /// ORDER BY that puts the active vehicle first: status Registreret and the registration number not expired (no
+    /// expiry date, or one that is today or later, as on a personalised plate). Then the newest status change, i.e. the
+    /// vehicle that had the number last. Needs the parameter @Today (<see cref="TodayDanish"/>).
+    /// </summary>
+    private const string ActiveFirstOrderBy =
+        "CASE WHEN Status = 'Registreret' AND (RegistreringNummerUdloebDato IS NULL " +
+        "OR substr(RegistreringNummerUdloebDato, 1, 10) >= @Today) THEN 0 ELSE 1 END, StatusDato DESC";
+
+    /// <summary>Today as yyyy-MM-dd in Danish time. The export's dates are Danish calendar dates (e.g.
+    /// 2027-09-14+02:00), and DateTime.Now is Danish time: the container runs with TZ=Europe/Copenhagen (docker.md).</summary>
+    private static string TodayDanish() => DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     private static async Task<List<T>> ReadChildRowsAsync<T>(
         SqliteConnection connection,

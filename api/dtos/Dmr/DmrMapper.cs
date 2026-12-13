@@ -20,6 +20,48 @@ public static class DmrMapper
         Vehicle = lookup.Koeretoej.ToVehicleDto()
     };
 
+    public static SearchKoeretoejerDto ToSearchKoeretoejerDto(this GetAllDmrRequestDto request) => new()
+    {
+        RegistreringNummer = request.RegistreringNummer,
+        StelNummer = request.StelNummer,
+        MaerkeNavn = request.MaerkeNavn,
+        ModelNavn = request.ModelNavn,
+        Status = request.Status,
+        KoeretoejArtNavn = request.KoeretoejArtNavn,
+        ModelAarFra = request.ModelAarFra,
+        ModelAarTil = request.ModelAarTil,
+        Page = request.Page,
+        PageSize = request.PageSize
+    };
+
+    public static GetAllDmrResponseDto ToGetAllDmrResponseDto(this KoeretoejSearchResultDto result) => new()
+    {
+        DatasetSourceFileName = result.Dataset.SourceFileName,
+        DatasetSourceFileModifiedAt = result.Dataset.SourceFileModifiedAt,
+        DatasetCreatedAt = result.Dataset.CreatedAt,
+        Items = result.Items.Select(x => x.ToVehicleListItemDto()).ToList(),
+        TotalCount = result.TotalCount,
+        Page = result.Page,
+        PageSize = result.PageSize
+    };
+
+    public static VehicleListItemDto ToVehicleListItemDto(this KoeretoejListItemDto source) => new()
+    {
+        KoeretoejIdent = source.KoeretoejIdent,
+        RegistreringNummer = source.RegistreringNummer,
+        StelNummer = source.StelNummer,
+        KoeretoejArtNavn = source.KoeretoejArtNavn,
+        MaerkeNavn = source.MaerkeNavn,
+        ModelNavn = source.ModelNavn,
+        VariantNavn = source.VariantNavn,
+        ModelAar = source.ModelAar,
+        FarveNavn = source.FarveNavn,
+        FoersteRegistreringDato = source.FoersteRegistreringDato,
+        Status = source.Status,
+        StatusDato = source.StatusDato,
+        RegistreringNummerUdloebDato = source.RegistreringNummerUdloebDato
+    };
+
     public static VehicleDto ToVehicleDto(this KoeretoejDto source) => new()
     {
         KoeretoejIdent = source.KoeretoejIdent,

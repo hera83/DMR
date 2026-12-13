@@ -168,6 +168,28 @@ public static class KoeretoejMapper
         DetaljeReferenceKoeretoejIdent = GetNullableString(reader, "DetaljeReferenceKoeretoejIdent")
     };
 
+    /// <summary>The Koeretoej columns <see cref="ToKoeretoejListItemDto"/> reads. A search selects exactly these.</summary>
+    public const string ListItemColumns =
+        "KoeretoejIdent, RegistreringNummer, StelNummer, KoeretoejArtNavn, MaerkeNavn, ModelNavn, VariantNavn, ModelAar, " +
+        "FarveNavn, FoersteRegistreringDato, Status, StatusDato, RegistreringNummerUdloebDato";
+
+    public static KoeretoejListItemDto ToKoeretoejListItemDto(this SqliteDataReader reader) => new()
+    {
+        KoeretoejIdent = GetNullableString(reader, "KoeretoejIdent") ?? string.Empty,
+        RegistreringNummer = GetNullableString(reader, "RegistreringNummer"),
+        StelNummer = GetNullableString(reader, "StelNummer"),
+        KoeretoejArtNavn = GetNullableString(reader, "KoeretoejArtNavn"),
+        MaerkeNavn = GetNullableString(reader, "MaerkeNavn"),
+        ModelNavn = GetNullableString(reader, "ModelNavn"),
+        VariantNavn = GetNullableString(reader, "VariantNavn"),
+        ModelAar = GetNullableInt64(reader, "ModelAar"),
+        FarveNavn = GetNullableString(reader, "FarveNavn"),
+        FoersteRegistreringDato = GetNullableString(reader, "FoersteRegistreringDato"),
+        Status = GetNullableString(reader, "Status"),
+        StatusDato = GetNullableString(reader, "StatusDato"),
+        RegistreringNummerUdloebDato = GetNullableString(reader, "RegistreringNummerUdloebDato")
+    };
+
     private static string? GetNullableString(SqliteDataReader reader, string column)
     {
         var ordinal = reader.GetOrdinal(column);
