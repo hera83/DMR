@@ -3,16 +3,12 @@ using Microsoft.Data.Sqlite;
 
 namespace api.BgWorkers;
 
-/// <summary>
-/// Keeps <c>log.db</c> under <see cref="LogDatabaseSettings.MaxSizeBytes"/>: every 15 minutes, if the file is
-/// too big, deletes the oldest ~10 % of the rows (at least 1000) and runs VACUUM until it fits. Also makes
-/// sure the search indexes exist. This and Serilog are the only writers to <c>log.db</c>.
-/// </summary>
+// Rent vedligeholdelsesjob med fast interval. Det bruger kun singletons og skal derfor ikke oprette et scope.
 public class LogCleanupWorker(LogDatabaseSettings settings, ILogger<LogCleanupWorker> logger) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
-    private const double DeleteFraction = 0.10;
-    private const int MinRowsPerPass = 1000;
+    private const int MinRowsPerRound = 1000;
+    private const int MaxRounds = 20;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -27,7 +23,7 @@ public class LogCleanupWorker(LogDatabaseSettings settings, ILogger<LogCleanupWo
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
-                    // Expected on shutdown.
+                    // Forventet ved nedlukning.
                 }
                 catch (Exception ex)
                 {
@@ -37,7 +33,7 @@ public class LogCleanupWorker(LogDatabaseSettings settings, ILogger<LogCleanupWo
         }
         catch (OperationCanceledException)
         {
-            // WaitForNextTickAsync throws when stoppingToken is cancelled.
+            // WaitForNextTickAsync kaster, når stoppingToken annulleres.
         }
     }
 
@@ -48,42 +44,57 @@ public class LogCleanupWorker(LogDatabaseSettings settings, ILogger<LogCleanupWo
             return;
         }
 
-        await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = settings.DatabasePath,
-            Pooling = false
-        }.ToString());
+        await using var connection = new SqliteConnection(settings.ReadWriteConnectionString);
         await connection.OpenAsync(cancellationToken);
-        await ExecuteAsync(connection, "PRAGMA busy_timeout = 5000;", cancellationToken);
 
-        // The sink creates the table on its first write.
-        if (Convert.ToInt32(await ScalarAsync(connection, $"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '{settings.TableName}'", cancellationToken)) == 0)
+        // Vent op til 5 sekunder, hvis sinken skriver lige nu.
+        await ExecuteAsync(connection, "PRAGMA busy_timeout = 5000", cancellationToken);
+
+        // Sinken opretter ingen indekser. Log-søgningen filtrerer på Level og Timestamp, og loggen kan blive op til 1 GiB
+        // (bevidst tilføjelse til skabelonen, se api/.claude/CLAUDE.md).
+        await ExecuteAsync(connection,
+            $"CREATE INDEX IF NOT EXISTS IX_{LogDatabaseSettings.TableName}_Timestamp ON {LogDatabaseSettings.TableName}(Timestamp)", cancellationToken);
+        await ExecuteAsync(connection,
+            $"CREATE INDEX IF NOT EXISTS IX_{LogDatabaseSettings.TableName}_Level ON {LogDatabaseSettings.TableName}(Level)", cancellationToken);
+
+        // log.db kører i WAL-tilstand: nye rækker (og resultatet af VACUUM) ligger i log.db-wal,
+        // indtil der laves checkpoint. Uden checkpoint er filstørrelsen ikke retvisende.
+        await ExecuteAsync(connection, "PRAGMA wal_checkpoint(TRUNCATE)", cancellationToken);
+        var file = new FileInfo(settings.DatabasePath);
+        if (file.Length <= LogDatabaseSettings.MaxSizeBytes)
         {
             return;
         }
 
-        // The sink creates no indexes; LogRepository filters and orders by Timestamp and Level.
-        await ExecuteAsync(connection, $"CREATE INDEX IF NOT EXISTS IX_{settings.TableName}_Timestamp ON {settings.TableName}(Timestamp)", cancellationToken);
-        await ExecuteAsync(connection, $"CREATE INDEX IF NOT EXISTS IX_{settings.TableName}_Level ON {settings.TableName}(Level)", cancellationToken);
-
-        while (new FileInfo(settings.DatabasePath).Length > settings.MaxSizeBytes)
+        var sizeBefore = file.Length;
+        var deletedTotal = 0;
+        for (var round = 0; round < MaxRounds && file.Length > LogDatabaseSettings.MaxSizeBytes; round++)
         {
-            var rowCount = Convert.ToInt64(await ScalarAsync(connection, $"SELECT COUNT(*) FROM {settings.TableName}", cancellationToken));
-            if (rowCount == 0)
+            await using (var delete = connection.CreateCommand())
             {
-                break;
+                delete.CommandText = $"""
+                    DELETE FROM {LogDatabaseSettings.TableName}
+                    WHERE id IN (
+                        SELECT id FROM {LogDatabaseSettings.TableName}
+                        ORDER BY id
+                        LIMIT MAX(@min, (SELECT COUNT(*) FROM {LogDatabaseSettings.TableName}) / 10))
+                    """;
+                delete.Parameters.AddWithValue("@min", MinRowsPerRound);
+                var deleted = await delete.ExecuteNonQueryAsync(cancellationToken);
+                deletedTotal += deleted;
+                if (deleted == 0)
+                {
+                    break;
+                }
             }
 
-            var toDelete = Math.Max(MinRowsPerPass, (long)(rowCount * DeleteFraction));
-            await ExecuteAsync(connection,
-                $"DELETE FROM {settings.TableName} WHERE id IN (SELECT id FROM {settings.TableName} ORDER BY id LIMIT {toDelete})",
-                cancellationToken);
             await ExecuteAsync(connection, "VACUUM", cancellationToken);
-            // In WAL mode VACUUM lands in the -wal file; checkpoint so the main file actually shrinks.
             await ExecuteAsync(connection, "PRAGMA wal_checkpoint(TRUNCATE)", cancellationToken);
-
-            logger.LogWarning("log.db was over {MaxSizeBytes} bytes; deleted the {Count} oldest log rows.", settings.MaxSizeBytes, Math.Min(toDelete, rowCount));
+            file.Refresh();
         }
+
+        logger.LogWarning("log.db was over {MaxSizeBytes} bytes: deleted {DeletedRows} rows, size {SizeBefore} -> {SizeAfter} bytes",
+            LogDatabaseSettings.MaxSizeBytes, deletedTotal, sizeBefore, file.Length);
     }
 
     private static async Task ExecuteAsync(SqliteConnection connection, string sql, CancellationToken cancellationToken)
@@ -91,12 +102,5 @@ public class LogCleanupWorker(LogDatabaseSettings settings, ILogger<LogCleanupWo
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
         await command.ExecuteNonQueryAsync(cancellationToken);
-    }
-
-    private static async Task<object?> ScalarAsync(SqliteConnection connection, string sql, CancellationToken cancellationToken)
-    {
-        await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        return await command.ExecuteScalarAsync(cancellationToken);
     }
 }

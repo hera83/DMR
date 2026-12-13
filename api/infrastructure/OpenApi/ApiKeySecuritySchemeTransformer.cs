@@ -4,30 +4,30 @@ using Microsoft.OpenApi;
 
 namespace api.Infrastructure.OpenApi;
 
-/// <summary>
-/// Adds the <c>x-api-key</c> security scheme and a global requirement, so Swagger UI shows an Authorize
-/// button and sends the key on every "Try it out" call.
-/// </summary>
 public class ApiKeySecuritySchemeTransformer : IOpenApiDocumentTransformer
 {
-    public Task TransformAsync(OpenApiDocument document, OpenApiDocumentTransformerContext context, CancellationToken cancellationToken)
+    public const string SchemeId = "ApiKey";
+
+    public Task TransformAsync(
+        OpenApiDocument document,
+        OpenApiDocumentTransformerContext context,
+        CancellationToken cancellationToken)
     {
         document.Components ??= new OpenApiComponents();
         document.Components.SecuritySchemes ??= new Dictionary<string, IOpenApiSecurityScheme>();
-        document.Components.SecuritySchemes[ApiKeyAuthenticationOptions.SchemeName] = new OpenApiSecurityScheme
+        document.Components.SecuritySchemes[SchemeId] = new OpenApiSecurityScheme
         {
             Type = SecuritySchemeType.ApiKey,
             In = ParameterLocation.Header,
             Name = ApiKeyAuthenticationOptions.HeaderName,
-            Description = "API key (master or standard)."
+            Description = "API key required for every request. Use the master key from configuration, or a standard key issued via Keys/Create."
         };
 
-        // The reference must be bound to the document, or it serializes as an empty requirement and
-        // Swagger UI never sends the header.
+        // Referencen skal bindes til dokumentet, ellers serialiseres kravet tomt, og Swagger UI sender aldrig headeren.
         document.Security ??= [];
         document.Security.Add(new OpenApiSecurityRequirement
         {
-            [new OpenApiSecuritySchemeReference(ApiKeyAuthenticationOptions.SchemeName, document)] = []
+            [new OpenApiSecuritySchemeReference(SchemeId, document)] = []
         });
 
         return Task.CompletedTask;

@@ -65,11 +65,7 @@ public class LogRepository(LogDatabaseSettings settings) : ILogRepository
 
         var whereSql = whereClauses.Count > 0 ? $"WHERE {string.Join(" AND ", whereClauses)}" : string.Empty;
 
-        await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = settings.DatabasePath,
-            Mode = SqliteOpenMode.ReadOnly
-        }.ToString());
+        await using var connection = new SqliteConnection(settings.ReadOnlyConnectionString);
         await connection.OpenAsync(cancellationToken);
 
         // The sink may be mid-write; wait for its lock instead of failing with "database is locked".
@@ -84,14 +80,14 @@ public class LogRepository(LogDatabaseSettings settings) : ILogRepository
             return result;
         }
 
-        await using (var countCommand = CreateCommand(connection, $"SELECT COUNT(*) FROM {settings.TableName} {whereSql}", parameters))
+        await using (var countCommand = CreateCommand(connection, $"SELECT COUNT(*) FROM {LogDatabaseSettings.TableName} {whereSql}", parameters))
         {
             result.TotalCount = Convert.ToInt32(await countCommand.ExecuteScalarAsync(cancellationToken));
         }
 
         await using var selectCommand = CreateCommand(connection, $"""
             SELECT {LogMapper.Columns}
-            FROM {settings.TableName}
+            FROM {LogDatabaseSettings.TableName}
             {whereSql}
             ORDER BY Timestamp DESC, id DESC
             LIMIT @pageSize OFFSET @offset
@@ -111,7 +107,7 @@ public class LogRepository(LogDatabaseSettings settings) : ILogRepository
     /// <summary>The sink creates the table on its first write, so a fresh log.db may not have it yet.</summary>
     private async Task<bool> TableExistsAsync(SqliteConnection connection, CancellationToken cancellationToken)
     {
-        await using var command = CreateCommand(connection, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = @name", [("@name", settings.TableName)]);
+        await using var command = CreateCommand(connection, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = @name", [("@name", LogDatabaseSettings.TableName)]);
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) > 0;
     }
 

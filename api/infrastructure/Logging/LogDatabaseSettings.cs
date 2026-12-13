@@ -1,13 +1,20 @@
+using Microsoft.Data.Sqlite;
+
 namespace api.Infrastructure.Logging;
 
-/// <summary>Where the Serilog SQLite sink writes. Registered as a singleton in Program.cs.</summary>
-public class LogDatabaseSettings
+public class LogDatabaseSettings(string contentRootPath)
 {
-    /// <summary>Absolute path to <c>app_dbs/log.db</c>, built from ContentRootPath.</summary>
-    public string DatabasePath { get; init; } = string.Empty;
+    public const string TableName = "Logs";
 
-    public string TableName { get; init; } = "Logs";
+    /// <summary>Loftet for log.db. LogCleanupWorker sletter de ældste rækker, når filen er større.</summary>
+    public const long MaxSizeBytes = 1L * 1024 * 1024 * 1024;
 
-    /// <summary>LogCleanupWorker trims the oldest rows once the file grows past this (1 GiB).</summary>
-    public long MaxSizeBytes { get; init; } = 1L * 1024 * 1024 * 1024;
+    /// <summary>Sinkens egen grænse (PRAGMA max_page_count) i MB. Skal ligge over MaxSizeBytes, ellers holder sinken op med at skrive, før oprydningen når at køre.</summary>
+    public const uint SinkMaxSizeMegabytes = 2048;
+
+    public string DatabasePath { get; } = Path.Combine(contentRootPath, "app_dbs", "log.db");
+
+    public string ReadOnlyConnectionString => new SqliteConnectionStringBuilder { DataSource = DatabasePath, Mode = SqliteOpenMode.ReadOnly }.ToString();
+
+    public string ReadWriteConnectionString => new SqliteConnectionStringBuilder { DataSource = DatabasePath, Mode = SqliteOpenMode.ReadWrite }.ToString();
 }

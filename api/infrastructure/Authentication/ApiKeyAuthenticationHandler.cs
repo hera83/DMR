@@ -9,65 +9,51 @@ using Microsoft.Extensions.Options;
 
 namespace api.Infrastructure.Authentication;
 
-/// <summary>
-/// Authenticates the <c>x-api-key</c> header: first against the master key (<c>ApiKeys:MasterKey</c>), then
-/// against the <c>ApiKeys</c> table by SHA-256 hash. 401/403 are written as ProblemDetails.
-/// </summary>
 public class ApiKeyAuthenticationHandler(
     IOptionsMonitor<ApiKeyAuthenticationOptions> options,
-    ILoggerFactory logger,
+    ILoggerFactory loggerFactory,
     UrlEncoder encoder,
     IConfiguration configuration,
     IApiKeyRepository apiKeyRepository,
-    IProblemDetailsService problemDetailsService)
-    : AuthenticationHandler<ApiKeyAuthenticationOptions>(options, logger, encoder)
+    IProblemDetailsService problemDetailsService) : AuthenticationHandler<ApiKeyAuthenticationOptions>(options, loggerFactory, encoder)
 {
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        if (!Request.Headers.TryGetValue(ApiKeyAuthenticationOptions.HeaderName, out var headerValues))
+        var providedKey = Request.Headers[ApiKeyAuthenticationOptions.HeaderName].ToString();
+        if (string.IsNullOrWhiteSpace(providedKey))
         {
             return AuthenticateResult.NoResult();
         }
 
-        var rawKey = headerValues.ToString();
-        if (string.IsNullOrWhiteSpace(rawKey))
+        var providedHash = ApiKeyGenerator.Hash(providedKey);
+
+        // 1. Master-nøglen. Begge sider hashes, så FixedTimeEquals altid sammenligner lige lange værdier.
+        var masterKey = configuration["ApiKeys:MasterKey"];
+        if (!string.IsNullOrWhiteSpace(masterKey) &&
+            CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(providedHash), Encoding.ASCII.GetBytes(ApiKeyGenerator.Hash(masterKey))))
         {
-            return AuthenticateResult.NoResult();
+            return Success(new Claim(ApiKeyClaimTypes.KeyType, ApiKeyClaimTypes.Master));
         }
 
-        if (IsMasterKey(rawKey))
-        {
-            return Success(new Claim(ApiKeyClaimTypes.KeyType, ApiKeyClaimTypes.MasterKeyType));
-        }
-
-        var apiKey = await apiKeyRepository.GetValidByHashAsync(ApiKeyGenerator.Hash(rawKey), Context.RequestAborted);
+        // 2. Standard-nøgler i tabellen ApiKeys.
+        var apiKey = await apiKeyRepository.GetValidByHashAsync(providedHash, Context.RequestAborted);
         if (apiKey is null)
         {
-            return AuthenticateResult.Fail("Invalid API key.");
+            return AuthenticateResult.Fail("Ugyldig API-nøgle.");
         }
 
         return Success(
-            new Claim(ApiKeyClaimTypes.KeyType, ApiKeyClaimTypes.StandardKeyType),
+            new Claim(ApiKeyClaimTypes.KeyType, ApiKeyClaimTypes.Standard),
             new Claim(ApiKeyClaimTypes.KeyId, apiKey.Id.ToString()));
     }
 
     protected override Task HandleChallengeAsync(AuthenticationProperties properties) =>
-        WriteProblemAsync(StatusCodes.Status401Unauthorized, $"Missing or invalid API key. Send it in the '{ApiKeyAuthenticationOptions.HeaderName}' header.");
+        WriteProblemAsync(StatusCodes.Status401Unauthorized, "API-nøgle mangler eller er ugyldig",
+            $"Send en gyldig nøgle i headeren {ApiKeyAuthenticationOptions.HeaderName}.");
 
     protected override Task HandleForbiddenAsync(AuthenticationProperties properties) =>
-        WriteProblemAsync(StatusCodes.Status403Forbidden, "This API key is not allowed to call this endpoint.");
-
-    /// <summary>Constant-time comparison. An empty <c>ApiKeys:MasterKey</c> disables the master key.</summary>
-    private bool IsMasterKey(string rawKey)
-    {
-        var masterKey = configuration["ApiKeys:MasterKey"];
-        if (string.IsNullOrEmpty(masterKey))
-        {
-            return false;
-        }
-
-        return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(masterKey), Encoding.UTF8.GetBytes(rawKey));
-    }
+        WriteProblemAsync(StatusCodes.Status403Forbidden, "Ingen adgang",
+            "API-nøglen har ikke rettighed til dette endpoint.");
 
     private AuthenticateResult Success(params Claim[] claims)
     {
@@ -75,13 +61,13 @@ public class ApiKeyAuthenticationHandler(
         return AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name));
     }
 
-    private async Task WriteProblemAsync(int statusCode, string detail)
+    private async Task WriteProblemAsync(int statusCode, string title, string detail)
     {
         Response.StatusCode = statusCode;
         await problemDetailsService.WriteAsync(new ProblemDetailsContext
         {
             HttpContext = Context,
-            ProblemDetails = new ProblemDetails { Status = statusCode, Detail = detail }
+            ProblemDetails = new ProblemDetails { Status = statusCode, Title = title, Detail = detail }
         });
     }
 }

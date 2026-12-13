@@ -27,8 +27,8 @@ using Serilog.Events;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Navn og miljø-badge til OpenAPI og Swagger UI (swagger.md)
 var apiName = builder.Configuration["Api:Name"] ?? "api";
-
 var environmentName = builder.Environment.EnvironmentName;
 var environmentBadgeColor = environmentName switch
 {
@@ -39,41 +39,35 @@ var environmentBadgeColor = environmentName switch
 var environmentBadgeMarkdown =
     $"![{environmentName}](https://img.shields.io/badge/env-{Uri.EscapeDataString(environmentName)}-{environmentBadgeColor})";
 
-// Serilog + log.db
-var logDatabaseSettings = new LogDatabaseSettings
-{
-    DatabasePath = Path.Combine(builder.Environment.ContentRootPath, "app_dbs", "log.db")
-};
+// Serilog og log-database (logging.md)
+var logDatabaseSettings = new LogDatabaseSettings(builder.Environment.ContentRootPath);
 Directory.CreateDirectory(Path.GetDirectoryName(logDatabaseSettings.DatabasePath)!);
 builder.Services.AddSingleton(logDatabaseSettings);
-
-builder.Host.UseSerilog((_, services, loggerConfiguration) => loggerConfiguration
+builder.Host.UseSerilog((_, _, loggerConfiguration) => loggerConfiguration
     .MinimumLevel.Information()
     .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
-    // Deliberate deviation (see .claude/CLAUDE.md): EF Core logs every SQL command at Information, and
-    // every authenticated request queries ApiKeys.
     .MinimumLevel.Override("Microsoft.EntityFrameworkCore", LogEventLevel.Warning)
-    .ReadFrom.Services(services)
     .Enrich.FromLogContext()
     .WriteTo.Console()
-    // rollOver: false — never backup files; LogCleanupWorker keeps the file under MaxSizeBytes instead.
-    // maxDatabaseSize (MB) is set above that limit so the sink never starts discarding events first.
-    // batchSize: 1 — a log line is searchable via /Logs/Search right after it is written.
     .WriteTo.SQLite(
         sqliteDbPath: logDatabaseSettings.DatabasePath,
-        tableName: logDatabaseSettings.TableName,
+        tableName: LogDatabaseSettings.TableName,
         storeTimestampInUtc: true,
+        // Bevidst afvigelse (api/.claude/CLAUDE.md): en log-linje kan søges frem med det samme.
         batchSize: 1,
-        maxDatabaseSize: (uint)(logDatabaseSettings.MaxSizeBytes * 2 / (1024 * 1024)),
+        maxDatabaseSize: LogDatabaseSettings.SinkMaxSizeMegabytes,
         rollOver: false));
 
 builder.Services.AddControllers();
+
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
+// OpenAPI (swagger.md)
 builder.Services.AddOpenApi(options =>
 {
     options.AddDocumentTransformer<ApiKeySecuritySchemeTransformer>();
+    options.AddOperationTransformer<AccessDescriptionTransformer>();
     options.AddDocumentTransformer((document, _, _) =>
     {
         document.Info.Title = apiName;
@@ -85,31 +79,30 @@ builder.Services.AddOpenApi(options =>
 
 builder.Services.AddHttpClient();
 
-var appDbConnectionString = new SqliteConnectionStringBuilder(builder.Configuration.GetConnectionString("Default"));
-appDbConnectionString.DataSource = Path.Combine(builder.Environment.ContentRootPath, appDbConnectionString.DataSource);
-Directory.CreateDirectory(Path.GetDirectoryName(appDbConnectionString.DataSource)!);
-builder.Services.AddDbContext<ApiDbContext>(options => options.UseSqlite(appDbConnectionString.ToString()));
+// app.db (dbcontext.md). Data Source er relativ i appsettings og gøres absolut ud fra ContentRootPath.
+var appDb = new SqliteConnectionStringBuilder(builder.Configuration.GetConnectionString("Default") ?? "Data Source=app_dbs/app.db");
+appDb.DataSource = Path.Combine(builder.Environment.ContentRootPath, appDb.DataSource);
+Directory.CreateDirectory(Path.GetDirectoryName(appDb.DataSource)!);
+builder.Services.AddDbContext<ApiDbContext>(options => options.UseSqlite(appDb.ToString()));
 
-builder.Services
-    .AddAuthentication(ApiKeyAuthenticationOptions.SchemeName)
-    .AddScheme<ApiKeyAuthenticationOptions, ApiKeyAuthenticationHandler>(ApiKeyAuthenticationOptions.SchemeName, _ => { });
+// Authentication (authentication.md)
+builder.Services.AddAuthentication(ApiKeyAuthenticationOptions.Scheme)
+    .AddScheme<ApiKeyAuthenticationOptions, ApiKeyAuthenticationHandler>(ApiKeyAuthenticationOptions.Scheme, null);
 
 builder.Services.AddAuthorization(options =>
 {
-    // Every endpoint requires a valid key (master or standard) unless it says [AllowAnonymous].
-    options.FallbackPolicy = new AuthorizationPolicyBuilder(ApiKeyAuthenticationOptions.SchemeName)
+    // Alt kræver en nøgle, medmindre det har [AllowAnonymous].
+    options.FallbackPolicy = new AuthorizationPolicyBuilder()
         .RequireAuthenticatedUser()
         .Build();
 
-    options.AddPolicy(AuthorizationPolicies.MasterKeyOnly, policy => policy
-        .AddAuthenticationSchemes(ApiKeyAuthenticationOptions.SchemeName)
-        .RequireAuthenticatedUser()
-        .RequireClaim(ApiKeyClaimTypes.KeyType, ApiKeyClaimTypes.MasterKeyType));
+    options.AddPolicy(AuthorizationPolicies.MasterKeyOnly, policy =>
+        policy.RequireClaim(ApiKeyClaimTypes.KeyType, ApiKeyClaimTypes.Master));
 });
 
 // Repositories
-builder.Services.AddScoped<IApiKeyRepository, ApiKeyRepository>();
 builder.Services.AddScoped<ILogRepository, LogRepository>();
+builder.Services.AddScoped<IApiKeyRepository, ApiKeyRepository>();
 builder.Services.AddScoped<IDmrDatasetRepository, DmrDatasetRepository>();
 builder.Services.AddScoped<IDmrWorkerRunRepository, DmrWorkerRunRepository>();
 
@@ -117,7 +110,7 @@ builder.Services.AddScoped<IDmrWorkerRunRepository, DmrWorkerRunRepository>();
 builder.Services.AddScoped<IHealthManager, HealthManager>();
 builder.Services.AddScoped<IDmrIngestManager, DmrIngestManager>();
 
-// External services
+// Eksterne services
 builder.Services.AddScoped<IFtpService, FtpService>();
 
 // Workers
@@ -133,8 +126,11 @@ await using (var scope = app.Services.CreateAsyncScope())
     await DataSeeder.SeedAsync(dbContext);
 }
 
+// Exceptions og tomme 4xx/5xx-svar bliver til ProblemDetails (errorhandling.md)
 app.UseExceptionHandler();
+app.UseStatusCodePages();
 
+// GET / -> Swagger UI. Middleware, ikke et endpoint (swagger.md).
 app.Use(async (context, next) =>
 {
     if (context.Request.Path == "/" && HttpMethods.IsGet(context.Request.Method))
@@ -145,9 +141,7 @@ app.Use(async (context, next) =>
 
     await next();
 });
-
 app.MapOpenApi().AllowAnonymous();
-
 app.UseSwaggerUI(options =>
 {
     options.SwaggerEndpoint("/openapi/v1.json", apiName);
@@ -157,7 +151,7 @@ app.UseSwaggerUI(options =>
 });
 
 app.UseHttpsRedirection();
-
+app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
 
