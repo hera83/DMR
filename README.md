@@ -10,7 +10,13 @@ disk instead of hitting the register on every request.
 
 ## Features
 
-- **Vehicle lookup** by Danish registration number: `GET /api/Dmr/GetVehicle/{registreringNummer}`.
+- **Vehicle lookup** by Danish registration number (`GET /api/Dmr/GetVehicle/{registreringNummer}`, the active
+  vehicle when a number has been reused) or by the vehicle's fixed id (`GET /api/Dmr/GetById/{koeretoejIdent}`).
+- **Vehicle search** (`GET /api/Dmr/GetAll`) on registration number (full history), VIN or make, filtered by model,
+  status, vehicle type and model year, with paging. Every search starts from an index and answers in under a second
+  on ~13 million vehicles.
+- **Brand list** (`GET /api/Dmr/GetMaerker`) with vehicle and registered counts per make, to find the spelling the
+  search expects.
 - **Automatic ingest** four times a day (00:00 / 06:00 / 12:00 / 18:00 local time): list the FTP export →
   skip if unchanged → download (resumable) → stream the XML straight out of the zip into SQLite → register the
   dataset → prune old datasets.
@@ -130,7 +136,10 @@ Every endpoint except `/api/Health/Get` requires a key in the `x-api-key` header
 | Method | Route | Auth | Description |
 |---|---|---|---|
 | GET | `/api/Health/Get` | none | Health + DMR data freshness (503 when unhealthy) |
-| GET | `/api/Dmr/GetVehicle/{registreringNummer}` | any key | Look up a vehicle in the newest dataset |
+| GET | `/api/Dmr/GetVehicle/{registreringNummer}` | any key | Look up a vehicle in the newest dataset (the active one if the number was reused) |
+| GET | `/api/Dmr/GetById/{koeretoejIdent}` | any key | Get a vehicle by its fixed id |
+| GET | `/api/Dmr/GetAll` | any key | Search vehicles; needs `registreringNummer`, `stelNummer` or `maerkeNavn`, plus optional `modelNavn`, `status`, `koeretoejArtNavn`, `modelAarFra`, `modelAarTil`, `page`, `pageSize` |
+| GET | `/api/Dmr/GetMaerker` | any key | Makes with vehicle and registered counts (optional `maerkeNavn` prefix, paging) |
 | GET | `/api/Keys/GetAll` | master | List keys |
 | GET | `/api/Keys/GetById/{id}` | master | Get one key |
 | POST | `/api/Keys/Create` | master | Issue a new key |
@@ -144,8 +153,8 @@ Errors are always RFC 9457 ProblemDetails (`application/problem+json`).
 ## MCP
 
 AI clients connect to `/mcp` (Streamable HTTP, stateless) with an API key in the `x-api-key` header. The key gives
-the same access as in the HTTP API: the master key sees every tool, a standard key sees `health_get`,
-`dmr_get_vehicle` and `get_guide`. `/mcp` always requires a key, also for `health_get`.
+the same access as in the HTTP API: the master key sees every tool, a standard key sees `health_get`, the four
+`dmr_*` tools and `get_guide`. `/mcp` always requires a key, also for `health_get`.
 
 ```bash
 claude mcp add --transport http dmr https://<server>/mcp --header "x-api-key: <your-api-key>"
@@ -155,11 +164,14 @@ claude mcp add --transport http dmr https://<server>/mcp --header "x-api-key: <y
 |---|---|---|
 | `health_get` | `GET /api/Health/Get` | any key |
 | `dmr_get_vehicle` | `GET /api/Dmr/GetVehicle/{registreringNummer}` | any key |
+| `dmr_get_by_id` | `GET /api/Dmr/GetById/{koeretoejIdent}` | any key |
+| `dmr_get_all` | `GET /api/Dmr/GetAll` | any key |
+| `dmr_get_maerker` | `GET /api/Dmr/GetMaerker` | any key |
 | `keys_get_all`, `keys_get_by_id`, `keys_create`, `keys_update`, `keys_delete`, `keys_rollover` | `/api/Keys/*` | master |
 | `logs_search` | `GET /api/Logs/Search` | master |
 | `get_guide` | – (MCP only) | any key |
 
-Prompts: `dmr_lookup_vehicle` (any key), `keys_issue_key` and `logs_find_errors` (master). The guide is also
+Prompts: `dmr_lookup_vehicle` and `dmr_find_vehicles` (any key), `keys_issue_key` and `logs_find_errors` (master). The guide is also
 available as resources (`guide://overview`, `guide://dmr`, …). Tool descriptions, the guide and error messages are
 in Danish.
 
