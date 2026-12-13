@@ -14,12 +14,13 @@
 |---|---|
 | `GetLatestAsync()` | Det nyeste datasæt (efter `CreatedAt`), eller `null` hvis intet er indlæst. "Det aktuelle datasæt" betyder altid dette. |
 | `ImportAsync(ImportDmrDatasetDto dto)` | Streamer XML'en direkte ud af zip'en ind i en ny datasæt-fil, flytter den på plads, registrerer rækken og sletter zip'en. Tager ~30-40 min på den fulde eksport (2-kerne laptop), så den må aldrig awaites i et HTTP-request. Returnerer datasættet + antal køretøjer, dublet-poster og sprungne poster. |
+| `EnsureIndexesAsync()` | Tilføjer søgeindekset (`IX_Koeretoej_Maerke`) til det nyeste datasæt, hvis filen er bygget, før indekset fandtes. Skifter filen til WAL, mens indekset bygges, så opslag kører videre, og tilbage til rollback-journal bagefter. `true`, hvis indekset blev bygget. Ellers en hurtig no-op (ét opslag i `sqlite_master`). Kaldes kun af `DmrIngestManager` (fra `DmrWorker`), aldrig fra et request: målt 1 min. 37 s på `dmr_2026-10-11.db`. |
 | `PruneAsync(int keep)` | Beholder de `keep` nyeste datasæt og sletter resten: både række og fil. Returnerer antal slettede. |
 | `GetVehicleByKoeretoejIdentAsync(string koeretoejIdent)` | Henter ét køretøj på primærnøglen i det nyeste datasæt, inkl. underlister. `null` hvis intet datasæt findes, eller id'et ikke findes. Ét opslag i primærnøglens indeks + seks små forespørgsler. |
 | `GetVehicleByRegistreringNummerAsync(string registreringNummer)` | Slår et køretøj op (case-insensitivt) i det nyeste datasæt, inkl. underlister. Har nummeret siddet på flere køretøjer, vælges det aktive (se Samme nummer på flere køretøjer). `null` hvis intet datasæt findes, eller nummeret ikke findes. Hurtig: ét indekseret opslag + seks små forespørgsler. |
 
 ## Filer
-- `DmrDatasetRepository.cs`: tabellen, stier, `ImportAsync` og oprydning. `DmrDatasetRepository.Import.cs`: XML→SQLite. `DmrDatasetRepository.Vehicles.cs`: opslag. Begge opslag går gennem `LookupVehicleAsync`, som åbner det nyeste datasæt (`OpenDatasetForReadAsync`) og læser de seks underlister.
+- `DmrDatasetRepository.cs`: tabellen, stier, `ImportAsync` og oprydning. `DmrDatasetRepository.Import.cs`: XML→SQLite. `DmrDatasetRepository.Indexes.cs`: `EnsureIndexesAsync`. `DmrDatasetRepository.Vehicles.cs`: opslag. Begge opslag går gennem `LookupVehicleAsync`, som åbner det nyeste datasæt (`OpenDatasetForReadAsync`) og læser de seks underlister.
 - `DmrDatasetSchema.cs`: kolonnelisterne, der styrer både `CREATE TABLE` og `INSERT`, så de aldrig kan drive fra hinanden, samt tabeller og indekser.
 - `VehicleBatchWriter.cs`: skriver køretøjerne, afgør dubletter og samler mange køretøjer pr. transaktion.
 - `PreparedInsert.cs`: én forberedt `INSERT` på SQLite-handlet med værdier bundet efter position.
@@ -32,7 +33,20 @@
 - Filen bygges altid fra bunden under navnet `<fil>.building` og flyttes på plads, når den er færdig. Det aktuelle datasæt svarer derfor på opslag under hele importen, også når samme dags fil genopbygges, og en halvfærdig fil har aldrig et datasæts navn. Peger en ældre række på samme filnavn, så erstattes den i samme `SaveChanges` som den nye række (unikt indeks på `DatabaseFileName` som sikkerhedsnet).
 - Tabeller: `Koeretoej` (én række pr. køretøj, `KoeretoejIdent` er primærnøgle) + børnetabellerne `KoeretoejAnvendelse`, `KoeretoejSupplerendeKarrosseri`, `KoeretoejDrivmiddel`, `KoeretoejUdstyr`, `KoeretoejBlokeringAarsag` og `KoeretoejTilladelse`.
 - Børnetabellerne har en intern kolonne `KoeretoejRowId` (forælderens rowid), som kun importen bruger. Opslag vælger den ikke, så filer fra før den fandtes læses på samme måde.
-- Nye filer er i rollback-journal-tilstand (ikke WAL). De skrives aldrig efter importen, så læsere behøver ingen `-wal`/`-shm`.
+- Nye filer er i rollback-journal-tilstand (ikke WAL). Efter importen skrives de kun af `EnsureIndexesAsync`, når en fil fra før søgeindekset mangler det. Den skifter til WAL under byggeriet og tilbage bagefter, så læsere normalt ingen `-wal`/`-shm` ser.
+
+### Indekser
+| Indeks | Kolonner | Bruges af |
+|---|---|---|
+| Primærnøglen | `KoeretoejIdent` | Opslag på id og dubletter under importen |
+| `IX_Koeretoej_RegistreringNummer` | `RegistreringNummer` (NOCASE fra kolonnen) | Opslag på nummerplade |
+| `IX_Koeretoej_StelNummer` | `StelNummer` | Søgning på stelnummer |
+| `IX_Koeretoej_Maerke` (søgeindekset) | `MaerkeNavn COLLATE NOCASE, ModelNavn COLLATE NOCASE, Status, KoeretoejArtNavn, ModelAar` | Søgning på mærke med filtre på model, status, art og modelår |
+| `IX_<børnetabel>_KoeretoejIdent` | `KoeretoejIdent` | Underlisterne ved opslag |
+
+Alle indekser bygges efter indlæsningen i ét sorteret gennemløb (`DmrDatasetSchema.CreateIndexes`). Søgeindekset har `IF NOT EXISTS`, så `EnsureIndexesAsync` kan tilføje det til ældre filer.
+
+Målt 2026-12-13 på 12.983.570 køretøjer: uden søgeindekset læser ethvert filter på mærke hele tabellen (27-36 s). Med det bruger et præfiks på `MaerkeNavn` (både `LIKE 'x%'` og et NOCASE-interval) indekset som covering index: `COUNT(*)` for VW (1,4 mio. rækker) 0,3 s, VW + `Status` 0,3 s, VW Golf + art + modelår 0,4 s, præfikset "v" (2,4 mio.) 0,4-0,7 s, en side med 25 ved forskydning 500.000 0,1 s. Indekset fylder ca. 586 MB. En gruppering pr. mærke over hele indekset tager 6,5 s (5.974 mærker uden forskel på store og små bogstaver).
 
 ### Kardinalitet (målt på et udsnit med 6.258 køretøjer)
 | Struktur | Maks. pr. køretøj | Modelleret som |

@@ -1,6 +1,6 @@
 # DmrIngest (manager)
 
-**Formål:** Én kørsel af DMR-indlæsningen: list FTP → spring over, hvis uændret → hent → importér → ryd gamle datasæt op.
+**Formål:** Én kørsel af DMR-indlæsningen: list FTP → spring over, hvis uændret → hent → importér → ryd gamle datasæt op. Desuden vedligehold af det aktuelle datasæts indekser.
 **Brug det når:** opgaven handler om at hente og indlæse en ny DMR-eksport, eller om at vide, om det er sket for nylig.
 **Brug det ikke til:** opslag af køretøjer (brug `IDmrDatasetRepository` direkte).
 **Kombinerer:** `IFtpService`, `IDmrDatasetRepository` og `IDmrWorkerRunRepository`. Kaldes af `DmrWorker`.
@@ -9,6 +9,7 @@
 | Metode | Beskrivelse |
 |---|---|
 | `HasSucceededSinceAsync(DateTime since)` | `true`, hvis en kørsel er lykkedes på eller efter `since` (UTC). Bruges af `DmrWorker` til at afgøre, om det aktuelle tidsvindue allerede er klaret. |
+| `EnsureIndexesAsync()` | Tilføjer søgeindekset til det aktuelle datasæt, hvis det mangler (`IDmrDatasetRepository.EnsureIndexesAsync`). Logger og sluger fejl, så `DmrWorker` altid går videre til `RunAsync`. Kaldes af `DmrWorker` først i hvert gennemløb, også ved opstart. |
 | `RunAsync()` | Kører hele forløbet én gang og logger det som én `DmrWorkerRuns`-række. Returnerer `true` ved succes (også "Database is up to date."). Fanger og logger alle fejl undtagen nedlukning (annullering af dens egen token). |
 
 ## Forløb

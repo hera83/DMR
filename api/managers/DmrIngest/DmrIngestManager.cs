@@ -23,6 +23,23 @@ public class DmrIngestManager(
     public Task<bool> HasSucceededSinceAsync(DateTime since, CancellationToken cancellationToken = default) =>
         dmrWorkerRunRepository.HasSucceededSinceAsync(since, cancellationToken);
 
+    /// <summary>
+    /// Adds the indexes a dataset file built by an earlier version lacks (see DmrDatasetRepository.EnsureIndexesAsync).
+    /// A failure is logged and swallowed: lookups work without the index (a search on make is just slow), the next
+    /// import has it anyway, and the worker must still go on to its ingest run.
+    /// </summary>
+    public async Task EnsureIndexesAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await dmrDatasetRepository.EnsureIndexesAsync(cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(ex, "DMR ingest: could not add the search index to the current dataset; retrying on the next run.");
+        }
+    }
+
     public async Task<bool> RunAsync(CancellationToken cancellationToken = default)
     {
         var run = await dmrWorkerRunRepository.StartAsync(cancellationToken);

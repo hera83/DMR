@@ -211,15 +211,30 @@ internal static class DmrDatasetSchema
         command.ExecuteNonQuery();
     }
 
-    /// <summary>The child tables' KoeretoejIdent indexes (lookups read child rows by it) and Koeretoej's two lookup
-    /// indexes, each built in one sorted pass after the load.</summary>
+    /// <summary>Name of <see cref="CreateSearchIndexSql"/>'s index. <c>EnsureIndexesAsync</c> checks for it.</summary>
+    public const string SearchIndexName = "IX_Koeretoej_Maerke";
+
+    /// <summary>
+    /// The search index: make and model (both NOCASE, so a case-insensitive prefix range on MaerkeNavn can seek in it,
+    /// and ORDER BY make, model can follow it), then the columns searches filter on below make. With those in the
+    /// index, COUNT(*) and the skipped rows of a page never touch the wide Koeretoej rows. Without it, any filter on
+    /// make reads the whole table (measured 27-36 s on 13 million vehicles). IF NOT EXISTS, because
+    /// <c>EnsureIndexesAsync</c> adds it to dataset files built before it existed.
+    /// </summary>
+    public const string CreateSearchIndexSql =
+        $"CREATE INDEX IF NOT EXISTS {SearchIndexName} ON Koeretoej(" +
+        "MaerkeNavn COLLATE NOCASE, ModelNavn COLLATE NOCASE, Status, KoeretoejArtNavn, ModelAar);";
+
+    /// <summary>The child tables' KoeretoejIdent indexes (lookups read child rows by it), Koeretoej's two lookup
+    /// indexes and the search index, each built in one sorted pass after the load.</summary>
     public static void CreateIndexes(SqliteConnection connection)
     {
         using var command = connection.CreateCommand();
         command.CommandText = string.Join('\n',
             ChildTables.Select(t => $"CREATE INDEX IX_{t.Table}_KoeretoejIdent ON {t.Table}(KoeretoejIdent);")
                 .Append("CREATE INDEX IX_Koeretoej_RegistreringNummer ON Koeretoej(RegistreringNummer);")
-                .Append("CREATE INDEX IX_Koeretoej_StelNummer ON Koeretoej(StelNummer);"));
+                .Append("CREATE INDEX IX_Koeretoej_StelNummer ON Koeretoej(StelNummer);")
+                .Append(CreateSearchIndexSql));
         command.ExecuteNonQuery();
     }
 
