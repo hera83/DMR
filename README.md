@@ -1,7 +1,8 @@
 # DMR
 
 An ASP.NET Core Web API that ingests vehicle data from the Danish Motor Register (**Motorstyrelsen's DMR** —
-"Digitalt Motorregister"), keeps a local queryable copy of it, and exposes it over an API-key protected HTTP API.
+"Digitalt Motorregister"), keeps a local queryable copy of it, and exposes it over an API-key protected HTTP API
+and an [MCP](https://modelcontextprotocol.io) server for AI clients.
 
 A background worker connects to Motorstyrelsen's FTP export, downloads the newest `ESStatistikListeModtag`
 export, converts it into a local SQLite dataset and keeps that dataset up to date — so lookups are served from
@@ -17,6 +18,8 @@ disk instead of hitting the register on every request.
   reading logs.
 - **Health check** at `GET /api/Health/Get` (anonymous) including DMR data freshness.
 - **Log search** at `GET /api/Logs/Search` over the app's own Serilog database.
+- **MCP server** at `/mcp` with the same functions, keys and access as the HTTP API, plus a built-in guide and
+  prompts for AI clients (Claude, Copilot, your own agents).
 - **Swagger UI** at `/api/swagger` (a bare `GET /` or `GET /api` redirects there). The OpenAPI document is at `/api/openapi/v1.json`.
 
 ## Tech stack
@@ -26,6 +29,7 @@ disk instead of hitting the register on every request.
 - Serilog (console + SQLite `log.db`), ProblemDetails for every error response
 - [FluentFTP](https://github.com/robinrodricks/FluentFTP) for the FTP integration
 - `Microsoft.AspNetCore.OpenApi` + Swagger UI
+- [ModelContextProtocol.AspNetCore](https://github.com/modelcontextprotocol/csharp-sdk) (official C# MCP SDK)
 
 ## Project layout
 
@@ -35,10 +39,11 @@ docker-compose.yml    Docker deployment
 api/                  the Web API project (api.csproj, root namespace api)
   controllers/        endpoints (Dmr, Health, Keys, Logs)
   dtos/               request/response DTOs + mappers, one folder per controller
+  mcp/                MCP tools (one per API action), prompts and the guide for AI clients
   managers/           logic spanning several repositories/services (DmrIngest, Health)
   repositories/       the app's own data (ApiKeys, DmrDatasets, DmrWorkerRuns, Logs)
   services/           external systems (Ftp)
-  infrastructure/     authentication, error handling, logging, OpenAPI
+  infrastructure/     authentication, error handling, logging, OpenAPI, MCP
   bgworkers/          background jobs (DmrWorker, LogCleanupWorker)
   data/               EF Core: ApiDbContext, models, configurations, migrations, seeds
   app_dbs/            SQLite databases (gitignored, created at runtime)
@@ -108,7 +113,8 @@ Every endpoint can be tried from Swagger UI (**Authorize** with a key first).
 
 The databases and temporary files live in the named volumes `api_app_dbs` and `api_app_files`, so they survive
 container rebuilds. The container runs in Danish time (`TZ=Europe/Copenhagen`) and serves plain HTTP — put a
-reverse proxy in front of it to terminate TLS.
+reverse proxy in front of it to terminate TLS. MCP answers with server-sent events, so turn off response
+buffering for `/mcp` in the proxy (for nginx: `proxy_buffering off`).
 
 ## Authentication
 
@@ -134,6 +140,28 @@ Every endpoint except `/api/Health/Get` requires a key in the `x-api-key` header
 | GET | `/api/Logs/Search` | master | Search the app's logs |
 
 Errors are always RFC 9457 ProblemDetails (`application/problem+json`).
+
+## MCP
+
+AI clients connect to `/mcp` (Streamable HTTP, stateless) with an API key in the `x-api-key` header. The key gives
+the same access as in the HTTP API: the master key sees every tool, a standard key sees `health_get`,
+`dmr_get_vehicle` and `get_guide`. `/mcp` always requires a key, also for `health_get`.
+
+```bash
+claude mcp add --transport http dmr https://<server>/mcp --header "x-api-key: <your-api-key>"
+```
+
+| Tool | HTTP API | Access |
+|---|---|---|
+| `health_get` | `GET /api/Health/Get` | any key |
+| `dmr_get_vehicle` | `GET /api/Dmr/GetVehicle/{registreringNummer}` | any key |
+| `keys_get_all`, `keys_get_by_id`, `keys_create`, `keys_update`, `keys_delete`, `keys_rollover` | `/api/Keys/*` | master |
+| `logs_search` | `GET /api/Logs/Search` | master |
+| `get_guide` | – (MCP only) | any key |
+
+Prompts: `dmr_lookup_vehicle` (any key), `keys_issue_key` and `logs_find_errors` (master). The guide is also
+available as resources (`guide://overview`, `guide://dmr`, …). Tool descriptions, the guide and error messages are
+in Danish.
 
 ## License
 

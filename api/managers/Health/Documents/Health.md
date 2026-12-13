@@ -1,7 +1,7 @@
 # Health (manager)
 
 **Formål:** Health check: er API'et oppe, og hvor friske er DMR-dataene?
-**Brug det når:** opgaven handler om `GET /Health/Get` eller om at vurdere datafriskhed.
+**Brug det når:** opgaven handler om `GET /api/Health/Get`, MCP-tool'et `health_get` eller om at vurdere datafriskhed.
 **Brug det ikke til:** at hente selve datasættene (brug `IDmrDatasetRepository`).
 **Kombinerer:** `IDmrDatasetRepository` (nyeste datasæt) og `IDmrWorkerRunRepository` (kører en import?).
 
@@ -24,6 +24,6 @@ Alderen måles på `SourceFileModifiedAt` (ændringstiden, FTP-serveren oplyste 
 Alle beskeder logges også (warning, dog information ved første import), så de kan findes via `GET /Logs/Search`.
 
 ## Faldgruber
-- `HealthController` svarer 503 ved `Unhealthy` og ellers 200. `Warning` er 200, fordi API'et selv virker.
+- `HealthController` svarer 503 ved `Unhealthy` og ellers 200. `Warning` er 200, fordi API'et selv virker. `health_get` i MCP returnerer samme svar som data, også ved `Unhealthy`.
 - En import, der crashede, efterlader en `DmrWorkerRuns`-række med `CompletedAt == null`. Før første datasæt viser health check så `Warning` for evigt. Står det på i urimelig lang tid, så tjek loggen.
 - Endpointet er anonymt og bliver pollet ofte, så kun billige opslag i `app.db`. Datasæt-filerne åbnes aldrig.

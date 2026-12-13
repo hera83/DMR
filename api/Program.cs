@@ -4,7 +4,9 @@ using api.Data.Seeds;
 using api.Infrastructure.Authentication;
 using api.Infrastructure.ErrorHandling;
 using api.Infrastructure.Logging;
+using api.Infrastructure.Mcp;
 using api.Infrastructure.OpenApi;
+using api.Infrastructure.Routing;
 using api.Managers.DmrIngest;
 using api.Managers.DmrIngest.Interfaces;
 using api.Managers.Health;
@@ -22,6 +24,7 @@ using api.Services.Ftp.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using ModelContextProtocol.Protocol;
 using Serilog;
 using Serilog.Events;
 
@@ -47,6 +50,7 @@ builder.Host.UseSerilog((_, _, loggerConfiguration) => loggerConfiguration
     .MinimumLevel.Information()
     .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
     .MinimumLevel.Override("Microsoft.EntityFrameworkCore", LogEventLevel.Warning)
+    .MinimumLevel.Override("ModelContextProtocol", LogEventLevel.Warning)
     .Enrich.FromLogContext()
     .WriteTo.Console()
     .WriteTo.SQLite(
@@ -76,6 +80,23 @@ builder.Services.AddOpenApi(options =>
         return Task.CompletedTask;
     });
 });
+
+// MCP-server på /mcp med samme nøgler, adgang og datakilder som API'et. Følger MCP-standarden med JSON-RPC 2.0 (mcp.md)
+builder.Services.AddMcpServer(options =>
+    {
+        options.ServerInfo = new Implementation
+        {
+            Name = apiName,
+            Version = typeof(McpGuide).Assembly.GetName().Version?.ToString(3) ?? "1.0.0"
+        };
+        options.ServerInstructions = McpGuide.Instructions;
+    })
+    .WithHttpTransport(options => options.Stateless = true)
+    .AddAuthorizationFilters()
+    .WithRequestFilters(filters => filters.AddCallToolFilter(McpToolErrorFilter.Handle))
+    .WithToolsFromAssembly()
+    .WithPromptsFromAssembly()
+    .WithResources(McpGuide.CreateResources());
 
 builder.Services.AddHttpClient();
 
@@ -157,5 +178,8 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+
+// MCP-serveren. Kræver en gyldig nøgle, og hvert tool har samme [Authorize] som sin API-action (mcp.md).
+app.MapMcp(McpPath.Prefix).RequireAuthorization();
 
 app.Run();
