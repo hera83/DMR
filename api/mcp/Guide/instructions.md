@@ -2,7 +2,7 @@ DMR API: en lokal kopi af Motorstyrelsens Digitale Motorregister (DMR) med opsla
 
 - Tools hedder `<område>_<handling>` (fx `dmr_get_vehicle`), og hvert tool svarer til ét API-endpoint, som står sidst i beskrivelsen.
 - Du ser kun de tools og prompts, API-nøglen har adgang til, og linjen `Adgang:` i hvert tool viser, hvem der kan bruge det. Mangler et tool, du har brug for, så har nøglen ikke adgang til det. Administration (`keys_*` og `logs_search`) kræver master-nøglen.
-- Køretøjer slås op på registreringsnummeret uden mellemrum (fx AB12345). Id'er på API-nøgler er GUID'er. Find dem med `keys_get_all`, og gæt dem aldrig.
+- Køretøjer slås op på registreringsnummeret uden mellemrum (fx AB12345) eller på det faste id `koeretoejIdent` (16 cifre) fra et tidligere svar. Id'er på API-nøgler er GUID'er. Find dem med `keys_get_all`, og gæt dem aldrig.
 - Tidspunkter er UTC i ISO 8601. Datoer i køretøjsdata er rå tekst fra eksporten med tidszone (fx 2014-04-15+02:00).
 - Køretøjsfelterne er rå værdier fra eksporten: flag er 1/0, og et felt uden værdi er udeladt i svaret (= ikke oplyst).
 - Fejl starter med statuskoden: 400 = ret input, 404 = ukendt nummer eller id, 409 = konflikt, 5xx = prøv igen senere eller kontakt en administrator.

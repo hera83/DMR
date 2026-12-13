@@ -12,6 +12,14 @@ public static class DmrMapper
         Vehicle = lookup.Koeretoej.ToVehicleDto()
     };
 
+    public static GetByIdDmrResponseDto ToGetByIdDmrResponseDto(this VehicleLookupDto lookup) => new()
+    {
+        DatasetSourceFileName = lookup.Dataset.SourceFileName,
+        DatasetSourceFileModifiedAt = lookup.Dataset.SourceFileModifiedAt,
+        DatasetCreatedAt = lookup.Dataset.CreatedAt,
+        Vehicle = lookup.Koeretoej.ToVehicleDto()
+    };
+
     public static VehicleDto ToVehicleDto(this KoeretoejDto source) => new()
     {
         KoeretoejIdent = source.KoeretoejIdent,

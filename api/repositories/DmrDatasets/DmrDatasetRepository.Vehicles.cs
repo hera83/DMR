@@ -9,37 +9,38 @@ namespace api.Repositories.DmrDatasets;
 /// <summary>Vehicle lookups in the newest dataset file. Fast enough to await inside an HTTP request.</summary>
 public partial class DmrDatasetRepository
 {
-    public async Task<VehicleLookupDto?> GetVehicleByRegistreringNummerAsync(string registreringNummer, CancellationToken cancellationToken = default)
+    public Task<VehicleLookupDto?> GetVehicleByRegistreringNummerAsync(string registreringNummer, CancellationToken cancellationToken = default)
     {
         registreringNummer = registreringNummer.Trim();
-        if (registreringNummer.Length == 0)
-        {
-            return null;
-        }
+        return registreringNummer.Length == 0
+            ? Task.FromResult<VehicleLookupDto?>(null)
+            : LookupVehicleAsync((connection, token) => ReadKoeretoejByRegistreringNummerAsync(connection, registreringNummer, token), cancellationToken);
+    }
 
+    public Task<VehicleLookupDto?> GetVehicleByKoeretoejIdentAsync(string koeretoejIdent, CancellationToken cancellationToken = default)
+    {
+        koeretoejIdent = koeretoejIdent.Trim();
+        return koeretoejIdent.Length == 0
+            ? Task.FromResult<VehicleLookupDto?>(null)
+            : LookupVehicleAsync((connection, token) => ReadKoeretoejByIdentAsync(connection, koeretoejIdent, token), cancellationToken);
+    }
+
+    /// <summary>
+    /// One full vehicle from the newest dataset: <paramref name="readKoeretoej"/> finds the Koeretoej row, and this
+    /// adds the six child lists. Null if no dataset is imported yet, or if the row isn't found.
+    /// </summary>
+    private async Task<VehicleLookupDto?> LookupVehicleAsync(
+        Func<SqliteConnection, CancellationToken, Task<KoeretoejDto?>> readKoeretoej,
+        CancellationToken cancellationToken)
+    {
         var dataset = await GetLatestAsync(cancellationToken);
         if (dataset is null)
         {
             return null;
         }
 
-        var databasePath = GetDatabasePath(dataset.DatabaseFileName);
-        if (!File.Exists(databasePath))
-        {
-            throw new FileNotFoundException($"The current DMR dataset's database file '{dataset.DatabaseFileName}' is missing.");
-        }
-
-        // ReadOnly: a lookup never writes. Pooling=False: a pooled handle would keep the file locked past
-        // Dispose(), which would make PruneAsync fail to delete this file once it falls out of retention.
-        await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadOnly,
-            Pooling = false
-        }.ToString());
-        await connection.OpenAsync(cancellationToken);
-
-        var koeretoej = await ReadKoeretoejAsync(connection, registreringNummer, cancellationToken);
+        await using var connection = await OpenDatasetForReadAsync(dataset, cancellationToken);
+        var koeretoej = await readKoeretoej(connection, cancellationToken);
         if (koeretoej is null)
         {
             return null;
@@ -56,7 +57,48 @@ public partial class DmrDatasetRepository
         return new VehicleLookupDto { Dataset = dataset, Koeretoej = koeretoej };
     }
 
-    private static async Task<KoeretoejDto?> ReadKoeretoejAsync(SqliteConnection connection, string registreringNummer, CancellationToken cancellationToken)
+    /// <summary>Opens a dataset file for lookups. The caller disposes the connection.</summary>
+    private async Task<SqliteConnection> OpenDatasetForReadAsync(DmrDatasetDto dataset, CancellationToken cancellationToken)
+    {
+        var databasePath = GetDatabasePath(dataset.DatabaseFileName);
+        if (!File.Exists(databasePath))
+        {
+            throw new FileNotFoundException($"The current DMR dataset's database file '{dataset.DatabaseFileName}' is missing.");
+        }
+
+        // ReadOnly: a lookup never writes. Pooling=False: a pooled handle would keep the file locked past
+        // Dispose(), which would make PruneAsync fail to delete this file once it falls out of retention.
+        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false
+        }.ToString());
+        try
+        {
+            await connection.OpenAsync(cancellationToken);
+            return connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
+    }
+
+    private static async Task<KoeretoejDto?> ReadKoeretoejByIdentAsync(SqliteConnection connection, string koeretoejIdent, CancellationToken cancellationToken)
+    {
+        // KoeretoejIdent is the primary key, so this is one lookup in its automatic index.
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            $"SELECT {string.Join(", ", KoeretoejColumns.Select(c => c.Name))} FROM Koeretoej WHERE KoeretoejIdent = @KoeretoejIdent;";
+        command.Parameters.AddWithValue("@KoeretoejIdent", koeretoejIdent);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? reader.ToKoeretoejDto() : null;
+    }
+
+    private static async Task<KoeretoejDto?> ReadKoeretoejByRegistreringNummerAsync(SqliteConnection connection, string registreringNummer, CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
         // The column is already COLLATE NOCASE (see DmrDatasetSchema.KoeretoejColumns), which is what lets

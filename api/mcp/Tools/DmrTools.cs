@@ -28,4 +28,23 @@ public class DmrTools(IDmrDatasetRepository dmrDatasetRepository)
                 $"Køretøjet med registreringsnummer {registreringNummer} findes ikke i det nyeste datasæt, eller der er endnu ikke indlæst data. Tjek stavningen (uden mellemrum), og se dmrDataFreshness med health_get.");
         return lookup.ToGetVehicleDmrResponseDto();
     }
+
+    [McpServerTool(Name = "dmr_get_by_id", Title = "Hent et køretøj på dets faste id",
+        ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
+    [Description("""
+        Henter præcis ét køretøj på Motorstyrelsens faste id (koeretoejIdent) i det nyeste DMR-datasæt og returnerer alle felter plus oplysninger om datasættet.
+        Brug den, når du allerede har id'et, fx fra vehicle.koeretoejIdent i dmr_get_vehicle. Id'et skifter ikke, når nummerpladen skifter, så det rammer altid det samme køretøj, også et afmeldt køretøj, hvis nummer nu sidder på et andet.
+        Adgang: Alle nøgler (master-nøglen og udstedte nøgler).
+        Fejl: 404, hvis id'et ikke findes, eller hvis der endnu ikke er indlæst data.
+        API: GET /api/Dmr/GetById/{koeretoejIdent}
+        """)]
+    public async Task<GetByIdDmrResponseDto> GetById(
+        [Description("Køretøjets faste id (koeretoejIdent), fx 9000000004563433. Findes i vehicle.koeretoejIdent i svaret fra GetVehicle.")] string koeretoejIdent,
+        CancellationToken cancellationToken)
+    {
+        var lookup = await dmrDatasetRepository.GetVehicleByKoeretoejIdentAsync(koeretoejIdent, cancellationToken)
+            ?? throw McpErrors.NotFound(
+                $"Køretøjet med id {koeretoejIdent} findes ikke i det nyeste datasæt, eller der er endnu ikke indlæst data. Find id'et i vehicle.koeretoejIdent med dmr_get_vehicle, og se dmrDataFreshness med health_get.");
+        return lookup.ToGetByIdDmrResponseDto();
+    }
 }

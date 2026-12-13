@@ -15,10 +15,11 @@
 | `GetLatestAsync()` | Det nyeste datasæt (efter `CreatedAt`), eller `null` hvis intet er indlæst. "Det aktuelle datasæt" betyder altid dette. |
 | `ImportAsync(ImportDmrDatasetDto dto)` | Streamer XML'en direkte ud af zip'en ind i en ny datasæt-fil, flytter den på plads, registrerer rækken og sletter zip'en. Tager ~30-40 min på den fulde eksport (2-kerne laptop), så den må aldrig awaites i et HTTP-request. Returnerer datasættet + antal køretøjer, dublet-poster og sprungne poster. |
 | `PruneAsync(int keep)` | Beholder de `keep` nyeste datasæt og sletter resten: både række og fil. Returnerer antal slettede. |
+| `GetVehicleByKoeretoejIdentAsync(string koeretoejIdent)` | Henter ét køretøj på primærnøglen i det nyeste datasæt, inkl. underlister. `null` hvis intet datasæt findes, eller id'et ikke findes. Ét opslag i primærnøglens indeks + seks små forespørgsler. |
 | `GetVehicleByRegistreringNummerAsync(string registreringNummer)` | Slår et køretøj op (case-insensitivt) i det nyeste datasæt, inkl. underlister. Har nummeret siddet på flere køretøjer, vælges det aktive (se Samme nummer på flere køretøjer). `null` hvis intet datasæt findes, eller nummeret ikke findes. Hurtig: ét indekseret opslag + seks små forespørgsler. |
 
 ## Filer
-- `DmrDatasetRepository.cs`: tabellen, stier, `ImportAsync` og oprydning. `DmrDatasetRepository.Import.cs`: XML→SQLite. `DmrDatasetRepository.Vehicles.cs`: opslag.
+- `DmrDatasetRepository.cs`: tabellen, stier, `ImportAsync` og oprydning. `DmrDatasetRepository.Import.cs`: XML→SQLite. `DmrDatasetRepository.Vehicles.cs`: opslag. Begge opslag går gennem `LookupVehicleAsync`, som åbner det nyeste datasæt (`OpenDatasetForReadAsync`) og læser de seks underlister.
 - `DmrDatasetSchema.cs`: kolonnelisterne, der styrer både `CREATE TABLE` og `INSERT`, så de aldrig kan drive fra hinanden, samt tabeller og indekser.
 - `VehicleBatchWriter.cs`: skriver køretøjerne, afgør dubletter og samler mange køretøjer pr. transaktion.
 - `PreparedInsert.cs`: én forberedt `INSERT` på SQLite-handlet med værdier bundet efter position.

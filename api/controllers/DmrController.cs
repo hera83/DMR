@@ -26,4 +26,20 @@ public class DmrController(IDmrDatasetRepository dmrDatasetRepository) : Control
 
         return Ok(lookup.ToGetVehicleDmrResponseDto());
     }
+
+    /// <summary>Henter ét køretøj på Motorstyrelsens faste id (koeretoejIdent), som ikke skifter, når nummerpladen
+    /// skifter. 404, hvis id'et ikke findes, eller hvis der endnu ikke er indlæst et datasæt.</summary>
+    [HttpGet("{koeretoejIdent}")]
+    public async Task<ActionResult<GetByIdDmrResponseDto>> GetById(
+        [Description("Køretøjets faste id (koeretoejIdent), fx 9000000004563433. Findes i vehicle.koeretoejIdent i svaret fra GetVehicle.")] string koeretoejIdent,
+        CancellationToken cancellationToken)
+    {
+        var lookup = await dmrDatasetRepository.GetVehicleByKoeretoejIdentAsync(koeretoejIdent, cancellationToken);
+        if (lookup is null)
+        {
+            return NotFound();
+        }
+
+        return Ok(lookup.ToGetByIdDmrResponseDto());
+    }
 }

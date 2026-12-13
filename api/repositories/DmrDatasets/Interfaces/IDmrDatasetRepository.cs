@@ -8,4 +8,5 @@ public interface IDmrDatasetRepository
     Task<DmrDatasetImportResultDto> ImportAsync(ImportDmrDatasetDto dto, CancellationToken cancellationToken = default);
     Task<int> PruneAsync(int keep, CancellationToken cancellationToken = default);
     Task<VehicleLookupDto?> GetVehicleByRegistreringNummerAsync(string registreringNummer, CancellationToken cancellationToken = default);
+    Task<VehicleLookupDto?> GetVehicleByKoeretoejIdentAsync(string koeretoejIdent, CancellationToken cancellationToken = default);
 }
