@@ -9,15 +9,15 @@ disk instead of hitting the register on every request.
 
 ## Features
 
-- **Vehicle lookup** by Danish registration number: `GET /Dmr/GetVehicle/{registreringNummer}`.
+- **Vehicle lookup** by Danish registration number: `GET /api/Dmr/GetVehicle/{registreringNummer}`.
 - **Automatic ingest** four times a day (00:00 / 06:00 / 12:00 / 18:00 local time): list the FTP export →
   skip if unchanged → download (resumable) → stream the XML straight out of the zip into SQLite → register the
   dataset → prune old datasets.
 - **API-key authentication** (`x-api-key` header) on every endpoint, with a master key for managing keys and
   reading logs.
-- **Health check** at `GET /Health/Get` (anonymous) including DMR data freshness.
-- **Log search** at `GET /Logs/Search` over the app's own Serilog database.
-- **Swagger UI** at `/swagger` (a bare `GET /` redirects there).
+- **Health check** at `GET /api/Health/Get` (anonymous) including DMR data freshness.
+- **Log search** at `GET /api/Logs/Search` over the app's own Serilog database.
+- **Swagger UI** at `/api/swagger` (a bare `GET /` or `GET /api` redirects there). The OpenAPI document is at `/api/openapi/v1.json`.
 
 ## Tech stack
 
@@ -82,7 +82,7 @@ dotnet build
 dotnet run --project api
 ```
 
-The API listens on `http://localhost:5135` with Swagger UI at `/swagger`. On startup it applies pending EF Core
+The API listens on `http://localhost:5135` with Swagger UI at `/api/swagger`. On startup it applies pending EF Core
 migrations to `api/app_dbs/app.db`.
 
 > The first start against an empty database immediately begins downloading the full export (several GB, hours).
@@ -104,7 +104,7 @@ Every endpoint can be tried from Swagger UI (**Authorize** with a key first).
    docker compose up -d --build
    ```
 
-3. The API is available at `http://<server>:5000`, Swagger UI at `/swagger`.
+3. The API is available at `http://<server>:5000/api`, Swagger UI at `/api/swagger`.
 
 The databases and temporary files live in the named volumes `api_app_dbs` and `api_app_files`, so they survive
 container rebuilds. The container runs in Danish time (`TZ=Europe/Copenhagen`) and serves plain HTTP — put a
@@ -112,26 +112,26 @@ reverse proxy in front of it to terminate TLS.
 
 ## Authentication
 
-Every endpoint except `/Health/Get` requires a key in the `x-api-key` header:
+Every endpoint except `/api/Health/Get` requires a key in the `x-api-key` header:
 
-- **Master key** (`ApiKeys:MasterKey` / `ApiKeys__MasterKey`) — the only key that can call `/Keys/*` and
-  `/Logs/*`.
-- **Standard keys** are created with `POST /Keys/Create`. The raw key (`ak_` + 64 hex characters) is returned
+- **Master key** (`ApiKeys:MasterKey` / `ApiKeys__MasterKey`) — the only key that can call `/api/Keys/*` and
+  `/api/Logs/*`.
+- **Standard keys** are created with `POST /api/Keys/Create`. The raw key (`ak_` + 64 hex characters) is returned
   once, in that response; only its SHA-256 hash is stored.
 
 ## API overview
 
 | Method | Route | Auth | Description |
 |---|---|---|---|
-| GET | `/Health/Get` | none | Health + DMR data freshness (503 when unhealthy) |
-| GET | `/Dmr/GetVehicle/{registreringNummer}` | any key | Look up a vehicle in the newest dataset |
-| GET | `/Keys/GetAll` | master | List keys |
-| GET | `/Keys/GetById/{id}` | master | Get one key |
-| POST | `/Keys/Create` | master | Issue a new key |
-| PUT | `/Keys/Update/{id}` | master | Rename, block (`isActive: false`), change contact or expiry |
-| POST | `/Keys/Rollover/{id}` | master | New secret for an existing key |
-| DELETE | `/Keys/Delete/{id}` | master | Delete a key |
-| GET | `/Logs/Search` | master | Search the app's logs |
+| GET | `/api/Health/Get` | none | Health + DMR data freshness (503 when unhealthy) |
+| GET | `/api/Dmr/GetVehicle/{registreringNummer}` | any key | Look up a vehicle in the newest dataset |
+| GET | `/api/Keys/GetAll` | master | List keys |
+| GET | `/api/Keys/GetById/{id}` | master | Get one key |
+| POST | `/api/Keys/Create` | master | Issue a new key |
+| PUT | `/api/Keys/Update/{id}` | master | Rename, block (`isActive: false`), change contact or expiry |
+| POST | `/api/Keys/Rollover/{id}` | master | New secret for an existing key |
+| DELETE | `/api/Keys/Delete/{id}` | master | Delete a key |
+| GET | `/api/Logs/Search` | master | Search the app's logs |
 
 Errors are always RFC 9457 ProblemDetails (`application/problem+json`).
 

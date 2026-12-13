@@ -1,15 +1,19 @@
+using System.ComponentModel;
+
 namespace api.Dtos.Dmr;
 
+[Description("Køretøjet og oplysninger om det datasæt, svaret kommer fra.")]
 public class GetVehicleDmrResponseDto
 {
-    /// <summary>The export file the current dataset was built from — tells how fresh the data is.</summary>
+    [Description("Navnet på Motorstyrelsens eksportfil, som datasættet er bygget af.")]
     public string DatasetSourceFileName { get; set; } = string.Empty;
 
-    /// <summary>When Motorstyrelsen published the export (FTP modified date, UTC).</summary>
+    [Description("Hvornår Motorstyrelsen lagde eksporten på FTP (UTC). Viser, hvor friske dataene er.")]
     public DateTime DatasetSourceFileModifiedAt { get; set; }
 
-    /// <summary>When the dataset was imported (UTC).</summary>
+    [Description("Hvornår datasættet blev indlæst på serveren (UTC).")]
     public DateTime DatasetCreatedAt { get; set; }
 
+    [Description("Køretøjet med alle felter fra eksporten.")]
     public VehicleDto Vehicle { get; set; } = new();
 }

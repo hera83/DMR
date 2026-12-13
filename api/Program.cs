@@ -130,21 +130,22 @@ await using (var scope = app.Services.CreateAsyncScope())
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 
-// GET / -> Swagger UI. Middleware, ikke et endpoint (swagger.md).
+// GET / og GET /api -> Swagger UI. OpenAPI og Swagger UI ligger under /api, og MCP ligger på /mcp (swagger.md).
 app.Use(async (context, next) =>
 {
-    if (context.Request.Path == "/" && HttpMethods.IsGet(context.Request.Method))
+    if (context.Request.Path.Value is "/" or "/api" or "/api/" && HttpMethods.IsGet(context.Request.Method))
     {
-        context.Response.Redirect("/swagger");
+        context.Response.Redirect("/api/swagger");
         return;
     }
 
     await next();
 });
-app.MapOpenApi().AllowAnonymous();
+app.MapOpenApi("/api/openapi/{documentName}.json").AllowAnonymous();
 app.UseSwaggerUI(options =>
 {
-    options.SwaggerEndpoint("/openapi/v1.json", apiName);
+    options.RoutePrefix = "api/swagger";
+    options.SwaggerEndpoint("/api/openapi/v1.json", apiName);
     options.DocumentTitle = apiName;
     options.DocExpansion(Swashbuckle.AspNetCore.SwaggerUI.DocExpansion.None);
     options.DefaultModelsExpandDepth(-1);

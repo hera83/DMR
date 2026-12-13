@@ -1,18 +1,21 @@
+using System.ComponentModel;
 using api.Dtos.Dmr;
 using api.Repositories.DmrDatasets.Interfaces;
 using Microsoft.AspNetCore.Mvc;
 
 namespace api.Controllers;
 
-/// <summary>Vehicle lookups in the newest DMR dataset. Read-only; the dataset is kept up to date by DmrWorker.</summary>
+/// <summary>Opslag af køretøjer i det nyeste DMR-datasæt. Kun læsning. DmrWorker holder datasættet opdateret.</summary>
 [ApiController]
-[Route("[controller]/[action]")]
+[Route("api/[controller]/[action]")]
 public class DmrController(IDmrDatasetRepository dmrDatasetRepository) : ControllerBase
 {
-    /// <summary>Looks up a vehicle by Danish registration number (e.g. "AB12345"), case-insensitively. 404 if
-    /// no dataset has been imported yet or the number is not in the current one.</summary>
+    /// <summary>Slår et køretøj op på registreringsnummer (store og små bogstaver er ligegyldige). 404, hvis nummeret
+    /// ikke findes, eller hvis der endnu ikke er indlæst et datasæt.</summary>
     [HttpGet("{registreringNummer}")]
-    public async Task<ActionResult<GetVehicleDmrResponseDto>> GetVehicle(string registreringNummer, CancellationToken cancellationToken)
+    public async Task<ActionResult<GetVehicleDmrResponseDto>> GetVehicle(
+        [Description("Registreringsnummeret (nummerpladen) uden mellemrum, fx AB12345. Store og små bogstaver er ligegyldige.")] string registreringNummer,
+        CancellationToken cancellationToken)
     {
         var lookup = await dmrDatasetRepository.GetVehicleByRegistreringNummerAsync(registreringNummer, cancellationToken);
         if (lookup is null)

@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace api.Controllers;
 
 [ApiController]
-[Route("[controller]/[action]")]
+[Route("api/[controller]/[action]")]
 [Authorize(Policy = AuthorizationPolicies.MasterKeyOnly)]
 public class KeysController(IApiKeyRepository apiKeyRepository) : ControllerBase
 {

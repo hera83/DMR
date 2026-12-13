@@ -1,8 +1,13 @@
+using System.ComponentModel;
+
 namespace api.Dtos.Dmr;
 
-/// <summary>A supplementary body type.</summary>
+[Description("En supplerende karrosseritype.")]
 public class VehicleSupplerendeKarrosseriDto
 {
+    [Description("Kode for karrosseritypen.")]
     public long? TypeNummer { get; set; }
+
+    [Description("Karrosseritypen.")]
     public string? TypeNavn { get; set; }
 }

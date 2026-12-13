@@ -8,7 +8,7 @@ namespace api.Controllers;
 
 /// <summary>Health check med DMR-datafriskhed. Anonym, fordi monitorer og load balancere typisk ikke kan sende en nøgle.</summary>
 [ApiController]
-[Route("[controller]/[action]")]
+[Route("api/[controller]/[action]")]
 [AllowAnonymous]
 public class HealthController(IHealthManager healthManager) : ControllerBase
 {
