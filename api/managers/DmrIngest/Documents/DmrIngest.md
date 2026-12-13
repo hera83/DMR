@@ -19,6 +19,7 @@
 5. `CompleteAsync` i `finally` med `CancellationToken.None`.
 
 ## Faldgruber
+- Fejl fra FTP-serveren kommer som `FtpException` med en dansk besked (host, port og konfigurationsnøgler), og den står i `ErrorMessage`.
 - Ved nedlukning midt i en kørsel gemmes rækken med `Succeeded = null`. En `OperationCanceledException` fra en timeout i FTP eller SQLite er derimod en fejlet kørsel.
 - En fejlet kørsel prøves igen efter 15 min (`DmrWorker`). Zip'en bliver liggende, så det koster ikke en ny download. Kun en beskadiget zip slettes og hentes igen.
 - Mangler FTP-serverens ændringstid, så hentes filen altid igen, fordi det ikke kan afgøres sikkert, om den er ændret.

@@ -3,7 +3,7 @@
 **Formål:** Lister og henter filer fra Motorstyrelsens FTP-server, hvor DMR-eksporten (`ESStatistikListeModtag`) lægges.
 **Brug det når:** noget skal hentes fra FTP-serveren.
 **Brug det ikke til:** at læse eller importere eksporten (det er `repositories/DmrDatasets`).
-**Eksternt system og konfiguration:** FTP/FTPS via [FluentFTP](https://github.com/robinrodricks/FluentFTP) (MIT). Light pattern: sektionen `Ftp` (`Host`, `Port`, `Username`, `Password`, `UseEncryption`, `RemoteBasePath`) læses ved hvert kald. `Username`/`Password` er secrets.
+**Eksternt system og konfiguration:** FTP/FTPS via [FluentFTP](https://github.com/robinrodricks/FluentFTP) (MIT). Light pattern uden HTTP: sektionen `Ftp` (`Host`, `Port`, `Username`, `Password`, `UseEncryption`, `RemoteBasePath`) læses ved hvert kald. `Username`/`Password` er secrets.
 
 ## Metoder
 | Metode | Beskrivelse |
@@ -20,8 +20,23 @@ Eksporten er flere GB og tager op til et par timer, så `CreateClient()` afviger
 - `ConnectTimeout`/`DataConnectionConnectTimeout` 30 s.
 - Fremdriften logges for hver 10 %, så en langsom eller hængende download kan ses i loggen.
 
+## Fejl
+Alle fejl kastes som `FtpException` med den statuskode, appen svarer med (`GlobalExceptionHandler` har en `case` til den). Oversættelsen sker ét sted, i `RunAsync`:
+
+| Situation | Statuskode | Beskeden nævner |
+|---|---|---|
+| `Ftp:Host` er tom | 500 | `Ftp:Host` |
+| Login afvist (`FtpAuthenticationException`) | 502 | `Ftp:Username` og `Ftp:Password` (aldrig værdierne) |
+| TLS fejler (certifikat, FTPS ikke tilgængelig) | 502 | host, port og `Ftp:UseEncryption` |
+| Timeout | 504 | host og port |
+| Ingen forbindelse (`SocketException`, også inde i en `IOException`) | 502 | host, port, `Ftp:Host` og `Ftp:Port` |
+| Filen eller mappen findes ikke (`FtpMissingObjectException`) | 404 | serverens svar |
+| Andre FTP-fejl og en overførsel, der ikke kan verificeres | 502 | serverens svar |
+
+Andre exceptions (fx en lokal diskfejl) oversættes ikke. Den oprindelige exception ligger i `InnerException`.
+
 ## Faldgruber
-- Fejl kastes som exceptions (forbindelse, login, fejlet overførsel). Kalderen (`DmrIngestManager`) fanger dem og logger kørslen som fejlet.
+- Kalderen (`DmrIngestManager`) fanger alle fejl og gemmer `FtpException`'s besked i `DmrWorkerRuns.ErrorMessage`.
 - Kald aldrig `DownloadFileAsync` fra et HTTP-request. Overførslen tager timer.
 - Filer i `app_files/FtpDownloads/` er midlertidige og har ingen metadata-række. `DmrDatasetRepository.ImportAsync` sletter zip'en efter en vellykket import, eller hvis den er beskadiget.
 - FTPS bruger FluentFTP's standard-certifikatvalidering.

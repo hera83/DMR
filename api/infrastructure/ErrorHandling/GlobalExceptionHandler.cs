@@ -1,3 +1,4 @@
+using api.Services.Ftp;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 
@@ -12,6 +13,8 @@ public class GlobalExceptionHandler(
     {
         var (statusCode, detail) = exception switch
         {
+            // Én linje pr. service med egen exception:
+            FtpException ex => ((int)ex.StatusCode, ex.Message),
             _ => (StatusCodes.Status500InternalServerError, environment.IsDevelopment() ? exception.Message : null)
         };
 
