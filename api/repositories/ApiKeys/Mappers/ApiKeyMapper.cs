@@ -10,9 +10,10 @@ public static class ApiKeyMapper
     {
         Id = x.Id,
         Name = x.Name,
-        ContactInfo = x.ContactInfo,
         KeyPreview = x.KeyPreview,
         IsActive = x.IsActive,
+        ContactName = x.ContactName,
+        ContactNote = x.ContactNote,
         ExpiresAt = x.ExpiresAt,
         RolledOverAt = x.RolledOverAt,
         CreatedAt = x.CreatedAt,
@@ -23,28 +24,23 @@ public static class ApiKeyMapper
 
     public static ApiKeyDto ToDto(this ApiKey entity) => CompiledToDto(entity);
 
-    public static ApiKey ToEntity(this CreateApiKeyDto dto) => new()
+    public static ApiKey ToEntity(this CreateApiKeyDto dto, string keyHash, string keyPreview) => new()
     {
         Name = dto.Name,
-        ContactInfo = dto.ContactInfo,
-        KeyHash = dto.KeyHash,
-        KeyPreview = dto.KeyPreview,
+        KeyHash = keyHash,
+        KeyPreview = keyPreview,
         IsActive = true,
+        ContactName = dto.ContactName,
+        ContactNote = dto.ContactNote,
         ExpiresAt = dto.ExpiresAt
     };
 
     public static void ApplyTo(this UpdateApiKeyDto dto, ApiKey entity)
     {
         entity.Name = dto.Name;
-        entity.ContactInfo = dto.ContactInfo;
         entity.IsActive = dto.IsActive;
+        entity.ContactName = dto.ContactName;
+        entity.ContactNote = dto.ContactNote;
         entity.ExpiresAt = dto.ExpiresAt;
-    }
-
-    public static void ApplyTo(this RolloverApiKeyDto dto, ApiKey entity)
-    {
-        entity.KeyHash = dto.KeyHash;
-        entity.KeyPreview = dto.KeyPreview;
-        entity.RolledOverAt = DateTime.UtcNow;
     }
 }

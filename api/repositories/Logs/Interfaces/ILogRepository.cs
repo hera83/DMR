@@ -4,5 +4,5 @@ namespace api.Repositories.Logs.Interfaces;
 
 public interface ILogRepository
 {
-    Task<LogPageDto> SearchAsync(SearchLogsDto dto, CancellationToken cancellationToken = default);
+    Task<LogSearchResultDto> SearchAsync(SearchLogsDto search, CancellationToken cancellationToken = default);
 }

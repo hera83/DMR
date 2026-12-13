@@ -8,9 +8,10 @@
 ## Metoder
 | Metode | Beskrivelse |
 |---|---|
-| `SearchAsync(SearchLogsDto dto)` | Én side af de matchende log-linjer, nyeste først, plus det samlede antal. Filtre (kombineres med AND): `Levels` (case-insensitivt), `From`/`To` (UTC, inklusive), `SearchText` (delstreng i besked og exception), `HasException`. `PageSize` er 50 som standard og højst 500. |
+| `SearchAsync(SearchLogsDto search)` | Én side af de matchende log-linjer, nyeste først (`ORDER BY id DESC`), plus det samlede antal (`LogSearchResultDto`). Filtre (kombineres med AND): `Level` (præcis værdi, fx `Error`), `Text` (delstreng i den renderede besked), `FromUtc` (inklusive) og `ToUtc` (eksklusive). `Page` starter ved 1, og `PageSize` er 50 som standard og højst 500 (`MaxPageSize`). |
 
 ## Faldgruber
-- Findes `log.db` eller tabellen `Logs` endnu ikke (ingen log-linje er skrevet), så returneres en tom side.
-- `Timestamp` gemmes som tekst (`yyyy-MM-ddTHH:mm:ss.fff`, UTC). Filtrering sker ved tekst-sammenligning, så formatet i `LogMapper.TimestampFormat` skal matche sinken.
-- Forbindelsen åbnes med `Mode=ReadOnly` og `busy_timeout`, så en søgning aldrig blokerer eller skriver i databasen.
+- Findes `log.db` endnu ikke, så returneres en tom side.
+- `Timestamp` gemmes som tekst (`yyyy-MM-ddTHH:mm:ss.fff`, UTC). Filtrering sker ved tekst-sammenligning, så formatet i `TimestampFormat` skal matche sinken.
+- `Level` sammenlignes præcist, så brug sinkens værdier: `Verbose`, `Debug`, `Information`, `Warning`, `Error`, `Fatal`.
+- Forbindelsen åbnes med `Mode=ReadOnly`, så en søgning aldrig skriver i databasen.

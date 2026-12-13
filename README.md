@@ -15,7 +15,7 @@ disk instead of hitting the register on every request.
   dataset → prune old datasets.
 - **API-key authentication** (`x-api-key` header) on every endpoint, with a master key for managing keys and
   reading logs.
-- **Health check** at `GET /Health/Check` (anonymous) including DMR data freshness.
+- **Health check** at `GET /Health/Get` (anonymous) including DMR data freshness.
 - **Log search** at `GET /Logs/Search` over the app's own Serilog database.
 - **Swagger UI** at `/swagger` (a bare `GET /` redirects there).
 
@@ -39,7 +39,7 @@ api/                  the Web API project (api.csproj, root namespace api)
   repositories/       the app's own data (ApiKeys, DmrDatasets, DmrWorkerRuns, Logs)
   services/           external systems (Ftp)
   infrastructure/     authentication, error handling, logging, OpenAPI
-  bgWorkers/          background jobs (DmrWorker, LogCleanupWorker)
+  bgworkers/          background jobs (DmrWorker, LogCleanupWorker)
   data/               EF Core: ApiDbContext, models, configurations, migrations, seeds
   app_dbs/            SQLite databases (gitignored, created at runtime)
   app_files/          temporary download folder (gitignored, created at runtime)
@@ -88,7 +88,7 @@ migrations to `api/app_dbs/app.db`.
 > The first start against an empty database immediately begins downloading the full export (several GB, hours).
 > To only try the endpoints, point FTP at nothing: `Ftp__Host=127.0.0.1 Ftp__Port=1 dotnet run --project api`.
 
-Example requests for every endpoint are in [api/api.http](api/api.http).
+Every endpoint can be tried from Swagger UI (**Authorize** with a key first).
 
 ## Deploying with Docker
 
@@ -112,7 +112,7 @@ reverse proxy in front of it to terminate TLS.
 
 ## Authentication
 
-Every endpoint except `/Health/Check` requires a key in the `x-api-key` header:
+Every endpoint except `/Health/Get` requires a key in the `x-api-key` header:
 
 - **Master key** (`ApiKeys:MasterKey` / `ApiKeys__MasterKey`) — the only key that can call `/Keys/*` and
   `/Logs/*`.
@@ -123,17 +123,17 @@ Every endpoint except `/Health/Check` requires a key in the `x-api-key` header:
 
 | Method | Route | Auth | Description |
 |---|---|---|---|
-| GET | `/Health/Check` | none | Health + DMR data freshness (503 when unhealthy) |
+| GET | `/Health/Get` | none | Health + DMR data freshness (503 when unhealthy) |
 | GET | `/Dmr/GetVehicle/{registreringNummer}` | any key | Look up a vehicle in the newest dataset |
 | GET | `/Keys/GetAll` | master | List keys |
 | GET | `/Keys/GetById/{id}` | master | Get one key |
 | POST | `/Keys/Create` | master | Issue a new key |
-| PUT | `/Keys/Update/{id}` | master | Rename, block (`isActive: false`) or change expiry |
+| PUT | `/Keys/Update/{id}` | master | Rename, block (`isActive: false`), change contact or expiry |
 | POST | `/Keys/Rollover/{id}` | master | New secret for an existing key |
 | DELETE | `/Keys/Delete/{id}` | master | Delete a key |
 | GET | `/Logs/Search` | master | Search the app's logs |
 
-Errors are always RFC 9110 ProblemDetails (`application/problem+json`).
+Errors are always RFC 9457 ProblemDetails (`application/problem+json`).
 
 ## License
 

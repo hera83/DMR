@@ -1,7 +1,7 @@
 # Health (manager)
 
 **Formål:** Health check: er API'et oppe, og hvor friske er DMR-dataene?
-**Brug det når:** opgaven handler om `GET /Health/Check` eller om at vurdere datafriskhed.
+**Brug det når:** opgaven handler om `GET /Health/Get` eller om at vurdere datafriskhed.
 **Brug det ikke til:** at hente selve datasættene (brug `IDmrDatasetRepository`).
 **Kombinerer:** `IDmrDatasetRepository` (nyeste datasæt) og `IDmrWorkerRunRepository` (kører en import?).
 

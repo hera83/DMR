@@ -1,28 +1,30 @@
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 
 namespace api.Dtos.Logs;
 
-/// <summary>Every filter is optional; they combine with AND.</summary>
+[Description("Filtre og paging til søgning i loggen. Alle filtre er valgfrie og kombineres med AND.")]
 public class SearchLogsRequestDto
 {
-    /// <summary>Repeat per level, e.g. <c>?levels=Warning&amp;levels=Error</c>. Matched case-insensitively.</summary>
-    public List<string> Levels { get; set; } = [];
+    [Description("Kun linjer med præcis dette level: Verbose, Debug, Information, Warning, Error eller Fatal.")]
+    [StringLength(20, ErrorMessage = "Level må højst være {1} tegn.")]
+    public string? Level { get; set; }
 
-    /// <summary>Inclusive, UTC.</summary>
-    public DateTime? From { get; set; }
+    [Description("Kun linjer, hvor beskeden indeholder denne tekst.")]
+    [StringLength(500, ErrorMessage = "Teksten må højst være {1} tegn.")]
+    public string? Text { get; set; }
 
-    /// <summary>Inclusive, UTC.</summary>
-    public DateTime? To { get; set; }
+    [Description("Kun linjer fra og med dette tidspunkt (UTC, ISO 8601).")]
+    public DateTime? FromUtc { get; set; }
 
-    /// <summary>Substring match against the message and the exception text.</summary>
-    [StringLength(500)]
-    public string? SearchText { get; set; }
+    [Description("Kun linjer før dette tidspunkt (UTC, ISO 8601).")]
+    public DateTime? ToUtc { get; set; }
 
-    public bool? HasException { get; set; }
-
-    [Range(1, int.MaxValue)]
+    [Description("Sidenummer. Starter ved 1.")]
+    [Range(1, int.MaxValue, ErrorMessage = "Page skal være mindst 1.")]
     public int Page { get; set; } = 1;
 
-    [Range(1, 500)]
+    [Description("Antal linjer pr. side, fra 1 til 500.")]
+    [Range(1, 500, ErrorMessage = "PageSize skal være mellem {1} og {2}.")]
     public int PageSize { get; set; } = 50;
 }

@@ -1,13 +1,19 @@
+using System.ComponentModel;
+
 namespace api.Dtos.Logs;
 
+[Description("Én side af de linjer, der matcher søgningen, med de nyeste først.")]
 public class SearchLogsResponseDto
 {
-    /// <summary>Matching rows across all pages.</summary>
+    [Description("Linjerne på siden, nyeste først.")]
+    public List<LogItemDto> Items { get; set; } = [];
+
+    [Description("Det samlede antal linjer, der matcher søgningen, på alle sider.")]
     public int TotalCount { get; set; }
 
+    [Description("Sidenummeret, der er returneret.")]
     public int Page { get; set; }
-    public int PageSize { get; set; }
 
-    /// <summary>Newest first.</summary>
-    public List<LogEntryDto> Items { get; set; } = [];
+    [Description("Antal linjer pr. side, der er brugt (højst 500).")]
+    public int PageSize { get; set; }
 }

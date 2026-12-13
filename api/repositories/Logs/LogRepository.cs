@@ -7,95 +7,65 @@ using Microsoft.Data.Sqlite;
 
 namespace api.Repositories.Logs;
 
-/// <summary>Read-only, parameterised queries against <c>log.db</c>. Never writes — only Serilog and LogCleanupWorker do.</summary>
 public class LogRepository(LogDatabaseSettings settings) : ILogRepository
 {
-    private const int DefaultPageSize = 50;
-    private const int MaxPageSize = 500;
+    public const int MaxPageSize = 500;
 
-    public async Task<LogPageDto> SearchAsync(SearchLogsDto dto, CancellationToken cancellationToken = default)
+    // Samme format som sinken skriver Timestamp i.
+    private const string TimestampFormat = "yyyy-MM-ddTHH:mm:ss.fff";
+
+    public async Task<LogSearchResultDto> SearchAsync(SearchLogsDto search, CancellationToken cancellationToken = default)
     {
-        var page = Math.Max(1, dto.Page);
-        var pageSize = Math.Clamp(dto.PageSize <= 0 ? DefaultPageSize : dto.PageSize, 1, MaxPageSize);
-        var result = new LogPageDto { Page = page, PageSize = pageSize };
+        var page = Math.Max(1, search.Page);
+        var pageSize = Math.Clamp(search.PageSize, 1, MaxPageSize);
+        var result = new LogSearchResultDto { Page = page, PageSize = pageSize };
 
         if (!File.Exists(settings.DatabasePath))
         {
             return result;
         }
 
-        var whereClauses = new List<string>();
-        var parameters = new List<(string Name, object Value)>();
-
-        if (dto.Levels.Count > 0)
-        {
-            var placeholders = new List<string>();
-            for (var i = 0; i < dto.Levels.Count; i++)
-            {
-                placeholders.Add($"@level{i}");
-                parameters.Add(($"@level{i}", dto.Levels[i]));
-            }
-            whereClauses.Add($"Level COLLATE NOCASE IN ({string.Join(", ", placeholders)})");
-        }
-
-        if (dto.From is { } from)
-        {
-            whereClauses.Add("Timestamp >= @from");
-            parameters.Add(("@from", from.ToUniversalTime().ToString(LogMapper.TimestampFormat, CultureInfo.InvariantCulture)));
-        }
-
-        if (dto.To is { } to)
-        {
-            whereClauses.Add("Timestamp <= @to");
-            parameters.Add(("@to", to.ToUniversalTime().ToString(LogMapper.TimestampFormat, CultureInfo.InvariantCulture)));
-        }
-
-        if (!string.IsNullOrWhiteSpace(dto.SearchText))
-        {
-            whereClauses.Add("(RenderedMessage LIKE @searchText OR Exception LIKE @searchText)");
-            parameters.Add(("@searchText", $"%{dto.SearchText}%"));
-        }
-
-        if (dto.HasException is { } hasException)
-        {
-            whereClauses.Add(hasException
-                ? "(Exception IS NOT NULL AND Exception <> '')"
-                : "(Exception IS NULL OR Exception = '')");
-        }
-
-        var whereSql = whereClauses.Count > 0 ? $"WHERE {string.Join(" AND ", whereClauses)}" : string.Empty;
-
         await using var connection = new SqliteConnection(settings.ReadOnlyConnectionString);
         await connection.OpenAsync(cancellationToken);
 
-        // The sink may be mid-write; wait for its lock instead of failing with "database is locked".
-        await using (var pragma = connection.CreateCommand())
+        var where = new List<string>();
+        var parameters = new List<SqliteParameter>();
+        if (!string.IsNullOrWhiteSpace(search.Level))
         {
-            pragma.CommandText = "PRAGMA busy_timeout = 5000;";
-            await pragma.ExecuteNonQueryAsync(cancellationToken);
+            where.Add("Level = @level");
+            parameters.Add(new SqliteParameter("@level", search.Level));
+        }
+        if (!string.IsNullOrWhiteSpace(search.Text))
+        {
+            where.Add("RenderedMessage LIKE @text ESCAPE '\\'");
+            parameters.Add(new SqliteParameter("@text", "%" + EscapeLike(search.Text) + "%"));
+        }
+        if (search.FromUtc is not null)
+        {
+            where.Add("Timestamp >= @from");
+            parameters.Add(new SqliteParameter("@from", search.FromUtc.Value.ToUniversalTime().ToString(TimestampFormat, CultureInfo.InvariantCulture)));
+        }
+        if (search.ToUtc is not null)
+        {
+            where.Add("Timestamp < @to");
+            parameters.Add(new SqliteParameter("@to", search.ToUtc.Value.ToUniversalTime().ToString(TimestampFormat, CultureInfo.InvariantCulture)));
+        }
+        var whereSql = where.Count == 0 ? string.Empty : " WHERE " + string.Join(" AND ", where);
+
+        await using (var count = connection.CreateCommand())
+        {
+            count.CommandText = $"SELECT COUNT(*) FROM {LogDatabaseSettings.TableName}{whereSql}";
+            count.Parameters.AddRange(parameters.Select(Clone));
+            result.TotalCount = Convert.ToInt32(await count.ExecuteScalarAsync(cancellationToken));
         }
 
-        if (!await TableExistsAsync(connection, cancellationToken))
-        {
-            return result;
-        }
+        await using var query = connection.CreateCommand();
+        query.CommandText = $"SELECT {LogMapper.Columns} FROM {LogDatabaseSettings.TableName}{whereSql} ORDER BY id DESC LIMIT @take OFFSET @skip";
+        query.Parameters.AddRange(parameters.Select(Clone));
+        query.Parameters.AddWithValue("@take", pageSize);
+        query.Parameters.AddWithValue("@skip", (page - 1) * pageSize);
 
-        await using (var countCommand = CreateCommand(connection, $"SELECT COUNT(*) FROM {LogDatabaseSettings.TableName} {whereSql}", parameters))
-        {
-            result.TotalCount = Convert.ToInt32(await countCommand.ExecuteScalarAsync(cancellationToken));
-        }
-
-        await using var selectCommand = CreateCommand(connection, $"""
-            SELECT {LogMapper.Columns}
-            FROM {LogDatabaseSettings.TableName}
-            {whereSql}
-            ORDER BY Timestamp DESC, id DESC
-            LIMIT @pageSize OFFSET @offset
-            """, parameters);
-        selectCommand.Parameters.AddWithValue("@pageSize", pageSize);
-        selectCommand.Parameters.AddWithValue("@offset", (page - 1) * pageSize);
-
-        await using var reader = await selectCommand.ExecuteReaderAsync(cancellationToken);
+        await using var reader = await query.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
             result.Items.Add(reader.ToDto());
@@ -104,21 +74,9 @@ public class LogRepository(LogDatabaseSettings settings) : ILogRepository
         return result;
     }
 
-    /// <summary>The sink creates the table on its first write, so a fresh log.db may not have it yet.</summary>
-    private async Task<bool> TableExistsAsync(SqliteConnection connection, CancellationToken cancellationToken)
-    {
-        await using var command = CreateCommand(connection, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = @name", [("@name", LogDatabaseSettings.TableName)]);
-        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) > 0;
-    }
+    private static string EscapeLike(string value) =>
+        value.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
 
-    private static SqliteCommand CreateCommand(SqliteConnection connection, string commandText, IEnumerable<(string Name, object Value)> parameters)
-    {
-        var command = connection.CreateCommand();
-        command.CommandText = commandText;
-        foreach (var (name, value) in parameters)
-        {
-            command.Parameters.AddWithValue(name, value);
-        }
-        return command;
-    }
+    // En SqliteParameter kan kun høre til én command ad gangen.
+    private static SqliteParameter Clone(SqliteParameter parameter) => new(parameter.ParameterName, parameter.Value);
 }

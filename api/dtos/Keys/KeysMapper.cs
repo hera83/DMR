@@ -4,58 +4,31 @@ namespace api.Dtos.Keys;
 
 public static class KeysMapper
 {
-    public static CreateApiKeyDto ToCreateApiKeyDto(this CreateKeysRequestDto request, string keyHash, string keyPreview) => new()
+    public static CreateApiKeyDto ToCreateApiKeyDto(this CreateKeysRequestDto request) => new()
     {
         Name = request.Name,
-        ContactInfo = request.ContactInfo,
-        KeyHash = keyHash,
-        KeyPreview = keyPreview,
+        ContactName = request.ContactName,
+        ContactNote = request.ContactNote,
         ExpiresAt = request.ExpiresAt
     };
 
     public static UpdateApiKeyDto ToUpdateApiKeyDto(this UpdateKeysRequestDto request) => new()
     {
         Name = request.Name,
-        ContactInfo = request.ContactInfo,
         IsActive = request.IsActive,
+        ContactName = request.ContactName,
+        ContactNote = request.ContactNote,
         ExpiresAt = request.ExpiresAt
-    };
-
-    public static RolloverApiKeyDto ToRolloverApiKeyDto(string keyHash, string keyPreview) => new()
-    {
-        KeyHash = keyHash,
-        KeyPreview = keyPreview
-    };
-
-    public static CreateKeysResponseDto ToCreateKeysResponseDto(this ApiKeyDto apiKey, string rawKey) => new()
-    {
-        Id = apiKey.Id,
-        Name = apiKey.Name,
-        ContactInfo = apiKey.ContactInfo,
-        ApiKey = rawKey,
-        KeyPreview = apiKey.KeyPreview,
-        ExpiresAt = apiKey.ExpiresAt,
-        CreatedAt = apiKey.CreatedAt
-    };
-
-    public static RolloverKeysResponseDto ToRolloverKeysResponseDto(this ApiKeyDto apiKey, string rawKey) => new()
-    {
-        Id = apiKey.Id,
-        Name = apiKey.Name,
-        ApiKey = rawKey,
-        KeyPreview = apiKey.KeyPreview,
-        IsActive = apiKey.IsActive,
-        ExpiresAt = apiKey.ExpiresAt,
-        RolledOverAt = apiKey.RolledOverAt
     };
 
     public static GetAllKeysResponseDto ToGetAllKeysResponseDto(this ApiKeyDto apiKey) => new()
     {
         Id = apiKey.Id,
         Name = apiKey.Name,
-        ContactInfo = apiKey.ContactInfo,
         KeyPreview = apiKey.KeyPreview,
         IsActive = apiKey.IsActive,
+        ContactName = apiKey.ContactName,
+        ContactNote = apiKey.ContactNote,
         ExpiresAt = apiKey.ExpiresAt,
         RolledOverAt = apiKey.RolledOverAt,
         CreatedAt = apiKey.CreatedAt,
@@ -66,9 +39,10 @@ public static class KeysMapper
     {
         Id = apiKey.Id,
         Name = apiKey.Name,
-        ContactInfo = apiKey.ContactInfo,
         KeyPreview = apiKey.KeyPreview,
         IsActive = apiKey.IsActive,
+        ContactName = apiKey.ContactName,
+        ContactNote = apiKey.ContactNote,
         ExpiresAt = apiKey.ExpiresAt,
         RolledOverAt = apiKey.RolledOverAt,
         CreatedAt = apiKey.CreatedAt,
@@ -79,12 +53,37 @@ public static class KeysMapper
     {
         Id = apiKey.Id,
         Name = apiKey.Name,
-        ContactInfo = apiKey.ContactInfo,
         KeyPreview = apiKey.KeyPreview,
         IsActive = apiKey.IsActive,
+        ContactName = apiKey.ContactName,
+        ContactNote = apiKey.ContactNote,
         ExpiresAt = apiKey.ExpiresAt,
         RolledOverAt = apiKey.RolledOverAt,
         CreatedAt = apiKey.CreatedAt,
         UpdatedAt = apiKey.UpdatedAt
+    };
+
+    public static CreateKeysResponseDto ToCreateKeysResponseDto(this IssuedApiKeyDto issued) => new()
+    {
+        Id = issued.ApiKey.Id,
+        Name = issued.ApiKey.Name,
+        Key = issued.RawKey,
+        KeyPreview = issued.ApiKey.KeyPreview,
+        IsActive = issued.ApiKey.IsActive,
+        ContactName = issued.ApiKey.ContactName,
+        ContactNote = issued.ApiKey.ContactNote,
+        ExpiresAt = issued.ApiKey.ExpiresAt,
+        CreatedAt = issued.ApiKey.CreatedAt
+    };
+
+    public static RolloverKeysResponseDto ToRolloverKeysResponseDto(this IssuedApiKeyDto issued) => new()
+    {
+        Id = issued.ApiKey.Id,
+        Name = issued.ApiKey.Name,
+        Key = issued.RawKey,
+        KeyPreview = issued.ApiKey.KeyPreview,
+        IsActive = issued.ApiKey.IsActive,
+        ExpiresAt = issued.ApiKey.ExpiresAt,
+        RolledOverAt = issued.ApiKey.RolledOverAt
     };
 }

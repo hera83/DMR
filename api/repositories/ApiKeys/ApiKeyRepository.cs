@@ -1,4 +1,5 @@
 using api.Data;
+using api.Infrastructure.Authentication;
 using api.Repositories.ApiKeys.Dtos;
 using api.Repositories.ApiKeys.Interfaces;
 using api.Repositories.ApiKeys.Mappers;
@@ -10,7 +11,7 @@ public class ApiKeyRepository(ApiDbContext dbContext) : IApiKeyRepository
 {
     public Task<List<ApiKeyDto>> GetAllAsync(CancellationToken cancellationToken = default) =>
         dbContext.ApiKeys.AsNoTracking()
-            .OrderByDescending(x => x.CreatedAt)
+            .OrderBy(x => x.Name)
             .Select(ApiKeyMapper.ToDtoExpression)
             .ToListAsync(cancellationToken);
 
@@ -29,12 +30,13 @@ public class ApiKeyRepository(ApiDbContext dbContext) : IApiKeyRepository
             .FirstOrDefaultAsync(cancellationToken);
     }
 
-    public async Task<ApiKeyDto> CreateAsync(CreateApiKeyDto dto, CancellationToken cancellationToken = default)
+    public async Task<IssuedApiKeyDto> CreateAsync(CreateApiKeyDto dto, CancellationToken cancellationToken = default)
     {
-        var entity = dto.ToEntity();
+        var rawKey = ApiKeyGenerator.GenerateKey();
+        var entity = dto.ToEntity(ApiKeyGenerator.Hash(rawKey), ApiKeyGenerator.Preview(rawKey));
         dbContext.ApiKeys.Add(entity);
         await dbContext.SaveChangesAsync(cancellationToken);
-        return entity.ToDto();
+        return new IssuedApiKeyDto { ApiKey = entity.ToDto(), RawKey = rawKey };
     }
 
     public async Task<ApiKeyDto?> UpdateAsync(Guid id, UpdateApiKeyDto dto, CancellationToken cancellationToken = default)
@@ -50,7 +52,7 @@ public class ApiKeyRepository(ApiDbContext dbContext) : IApiKeyRepository
         return entity.ToDto();
     }
 
-    public async Task<ApiKeyDto?> RolloverAsync(Guid id, RolloverApiKeyDto dto, CancellationToken cancellationToken = default)
+    public async Task<IssuedApiKeyDto?> RolloverAsync(Guid id, CancellationToken cancellationToken = default)
     {
         var entity = await dbContext.ApiKeys.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (entity is null)
@@ -58,9 +60,12 @@ public class ApiKeyRepository(ApiDbContext dbContext) : IApiKeyRepository
             return null;
         }
 
-        dto.ApplyTo(entity);
+        var rawKey = ApiKeyGenerator.GenerateKey();
+        entity.KeyHash = ApiKeyGenerator.Hash(rawKey);
+        entity.KeyPreview = ApiKeyGenerator.Preview(rawKey);
+        entity.RolledOverAt = DateTime.UtcNow;
         await dbContext.SaveChangesAsync(cancellationToken);
-        return entity.ToDto();
+        return new IssuedApiKeyDto { ApiKey = entity.ToDto(), RawKey = rawKey };
     }
 
     public async Task<bool> DeleteAsync(Guid id, CancellationToken cancellationToken = default) =>

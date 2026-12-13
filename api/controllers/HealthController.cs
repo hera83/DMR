@@ -6,21 +6,18 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace api.Controllers;
 
-/// <summary>
-/// Keepalive + DMR data freshness. Anonymous on purpose: uptime monitors and load balancers usually can't
-/// send an API key.
-/// </summary>
+/// <summary>Health check med DMR-datafriskhed. Anonym, fordi monitorer og load balancere typisk ikke kan sende en nøgle.</summary>
 [ApiController]
 [Route("[controller]/[action]")]
 [AllowAnonymous]
 public class HealthController(IHealthManager healthManager) : ControllerBase
 {
-    /// <summary>503 when Unhealthy so monitors can alert on it; 200 otherwise (Warning included).</summary>
+    /// <summary>503 ved Unhealthy, så monitorer kan alarmere. Ellers 200 (også ved Warning).</summary>
     [HttpGet]
-    public async Task<ActionResult<CheckHealthResponseDto>> Check(CancellationToken cancellationToken)
+    public async Task<ActionResult<GetHealthResponseDto>> Get(CancellationToken cancellationToken)
     {
         var health = await healthManager.CheckAsync(cancellationToken);
-        var response = health.ToCheckHealthResponseDto();
+        var response = health.ToGetHealthResponseDto();
         return health.Status == HealthStatus.Unhealthy
             ? StatusCode(StatusCodes.Status503ServiceUnavailable, response)
             : Ok(response);

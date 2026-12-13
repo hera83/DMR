@@ -1,18 +1,28 @@
+using System.ComponentModel;
+
 namespace api.Dtos.Health;
 
-/// <summary>How old the newest DMR dataset is, measured on the source file's FTP modified date.</summary>
+[Description("Hvor gammelt det nyeste DMR-datasæt er, målt på kildefilens ændringsdato på Motorstyrelsens FTP.")]
 public class DmrDataFreshnessDto
 {
+    [Description("Datasættets status: Healthy, Warning eller Unhealthy.")]
     public string Status { get; set; } = string.Empty;
 
-    /// <summary>Set when the status is not "Healthy".</summary>
+    [Description("Forklaring, når status ikke er Healthy. Ellers null.")]
     public string? Message { get; set; }
 
+    [Description("Navnet på eksportfilen fra FTP, som datasættet er bygget af.")]
     public string? SourceFileName { get; set; }
+
+    [Description("Eksportfilens ændringsdato på FTP (UTC). Alderen måles herfra.")]
     public DateTime? SourceFileModifiedAt { get; set; }
+
+    [Description("Hvornår datasættet blev bygget på serveren (UTC).")]
     public DateTime? DatasetCreatedAt { get; set; }
+
+    [Description("Datasættets alder i dage, målt fra sourceFileModifiedAt.")]
     public double? AgeInDays { get; set; }
 
-    /// <summary>True only while the very first import is running.</summary>
+    [Description("true, mens den allerførste indlæsning kører, og der endnu ikke er et datasæt.")]
     public bool IngestInProgress { get; set; }
 }
